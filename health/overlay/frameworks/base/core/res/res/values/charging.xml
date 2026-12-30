@@ -2,14 +2,13 @@
 <!-- Copyright (C) 2026 YorokobiMaster
      SPDX-License-Identifier: Apache-2.0 -->
 <resources>
-    <string name="dash_charging_speed_balanced">Balanced</string>
-    <string name="dash_charging_speed_top_speed">Top speed</string>
+    <string name="charging_speed_fast">Balanced</string>
+    <string name="charging_speed_super_fast">Top speed</string>
 
-    <!-- Lineage takes the last supported entry as the unset default. Keep stock's
-         balanced default without changing the framework controller. -->
+    <!-- FastChargeController defaults to the last supported mode. -->
     <string-array name="charging_speed_entries" translatable="false">
-        <item>@string/dash_charging_speed_top_speed</item>
-        <item>@string/dash_charging_speed_balanced</item>
+        <item>@string/charging_speed_super_fast</item>
+        <item>@string/charging_speed_fast</item>
     </string-array>
     <string-array name="charging_speed_values" translatable="false">
         <item>4</item> <!-- SUPER_FAST_CHARGE -> stock SIC 8 + sensing feedback -->

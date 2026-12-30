@@ -7,6 +7,6 @@
 #include "FastChargeService.h"
 
 int main() {
-  return dash::runFastChargeService("vendor.system.health.IFastCharge/default",
+  return dash::runFastChargeService("vendor.lineage.health.IFastCharge/default",
                                     "/data/misc/dash-fast-charge", "mode");
 }

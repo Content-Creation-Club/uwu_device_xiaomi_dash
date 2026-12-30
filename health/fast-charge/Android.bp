@@ -3,13 +3,10 @@
 
 cc_binary {
     name: "dash-fast-charge",
+    defaults: ["dash-health-defaults"],
     srcs: ["dash-fast-charge.cpp"],
-    static_libs: [
-        "//hardware/xiaomi/dash:libdash-fast-charge",
-        "vendor.lineage.health-V2-ndk",
-    ],
-    shared_libs: ["libbase", "libbinder_ndk", "libcutils"],
-    system_ext_specific: true,
+    static_libs: ["libdash-fast-charge"],
+    shared_libs: ["libcutils"],
     relative_install_path: "hw",
     init_rc: ["dash-fast-charge.rc"],
     vintf_fragments: ["dash-fast-charge.xml"],

@@ -3,16 +3,9 @@
 
 cc_binary {
     name: "dash-health",
+    defaults: ["dash-health-defaults"],
     srcs: ["dash-health.cpp"],
-    static_libs: [
-        "//hardware/xiaomi/dash:libdash-charging-control",
-        "vendor.lineage.health-V2-ndk",
-    ],
-    shared_libs: [
-        "libbase",
-        "libbinder_ndk",
-    ],
-    system_ext_specific: true,
+    static_libs: ["libdash-charging-control"],
     relative_install_path: "hw",
     init_rc: ["dash-health.rc"],
     vintf_fragments: ["dash-health.xml"],

@@ -2,6 +2,6 @@
 <!-- Copyright (C) 2026 YorokobiMaster
      SPDX-License-Identifier: Apache-2.0 -->
 <resources>
-    <string name="dash_charging_speed_balanced">均衡</string>
-    <string name="dash_charging_speed_top_speed">极速</string>
+    <string name="charging_speed_fast">均衡</string>
+    <string name="charging_speed_super_fast">极速</string>
 </resources>

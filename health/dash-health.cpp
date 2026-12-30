@@ -7,5 +7,5 @@
 #include "ChargingControlService.h"
 
 int main() {
-  return dash::runChargingControlService("vendor.system.health.IChargingControl/default");
+  return dash::runChargingControlService("vendor.lineage.health.IChargingControl/default");
 }

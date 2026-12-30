@@ -5,7 +5,7 @@
 
 package me.sandai.chargingspeed;
 
-import lineageos.health.HealthInterface;
+import com.android.internal.lineage.health.HealthInterface;
 import me.sandai.chargingspeed.ui.ChargingSpeedSwitch;
 
 public final class ChargingSpeedSettingsProvider extends ChargingSpeedSwitch {

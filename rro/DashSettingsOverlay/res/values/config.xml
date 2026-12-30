@@ -4,6 +4,8 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
+    <string name="ambient_display_pickup_summary">Lift your phone to check the lock screen. If you put it down before unlocking, the screen turns off.</string>
+
     <bool name="config_face_enroll_hal_owns_camera">true</bool>
 
     <!-- Expose low, medium, and high vibration intensity controls. -->

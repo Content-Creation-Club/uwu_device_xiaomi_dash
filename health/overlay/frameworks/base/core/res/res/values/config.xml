@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 YorokobiMaster
      SPDX-License-Identifier: Apache-2.0 -->
 <resources>
-    <!-- Xiaomi smart charging resumes five percentage points below the limit. -->
+    <!-- The smart_chg HAL requires a five-point gap between the two thresholds. -->
     <integer name="config_chargingControlBatteryRechargeMargin">5</integer>
 
     <!-- Use the supported percentage mode for initial setup and reset. -->
