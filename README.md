@@ -1,36 +1,34 @@
-Device tree for Xiaomi dash
+uwuAOSP device tree for Xiaomi dash
 =============================================
 
 EN | [简体中文](README_zh.md)
 
-The Redmi Turbo 5 Max is a ~~performance flagship powered by a nerfed previous-generation MTK flagship chip~~ proper MTK performance flagship with a current-generation chip running at full strength. Specs below.
+The Redmi Turbo 5 Max is a ~~performance flagship powered by a nerfed previous-generation MTK flagship chip~~ proper MTK performance flagship with a current-generation chip running at full strength.
 
-There's no POCO variant, so this tree targets the China model. Currently, only LineageOS 24.0 is supported.
-
-## Features
+## Working
 
 - [x] Cellular / VoLTE
 - [x] Wi-Fi
 - [x] Bluetooth
 - [x] NFC
-- [x] Cameras
+- [x] Mi Cam
 - [x] GPS
 - [x] USB OTG
 - [x] Dual camera ring lights
 - [x] Fingerprint
-- [x] Automatic brightness
+- [x] [Automatic brightness](https://github.com/Content-Creation-Club/dual-ambient-light) & [Brightness memory](https://github.com/Content-Creation-Club/brightness-memory)
 - [x] Dolby Atmos
 - [x] Dolby Vision
-- [x] App scheduling from HyperOS
+- [x] [App scheduling from HyperOS](https://github.com/Content-Creation-Club/thermal-profiles)
 - [x] Always-on display
 - [x] SELinux enforcing
-- [x] Charging
+- [x] [Charging](https://github.com/Content-Creation-Club/charging)
   - Fast charging
   - Reverse charging
+  - Smart charging
   - Charge limit
-  - Bypass charging (see its description for details)
-- [x] Suspend and wake
-  - Lift to wake / put down to sleep
+- [x] [Suspend and wake](https://github.com/Content-Creation-Club/wake-gestures)
+  - Lift to wake & put down to sleep
   - Double tap to wake
   - Screen attention
 - [x] Encryption / decryption
@@ -55,14 +53,14 @@ Ingress protection | IP66 / IP68 / IP69 / IP69K ~~IP rating: "Trust me bro"~~
 Biometrics | Ultrasonic under-display fingerprint sensor
 Connectivity | Wi-Fi 7, ~~Evolution, but backwards~~ Bluetooth 5.4, NFC, ~~MVP~~ IR blaster, USB 2.0 ~~Classic artificial segmentation~~
 
-## Credits
+## References & Credits
 
-- [AOSPA](https://github.com/AOSPA)
-- [PixelOS](https://github.com/PixelOS-AOSP)
-- [WeiguangTWK](https://github.com/WeiguangTWK) for the LineageOS spoofing patch
-- Some reference material from [xiaomi-dash](https://github.com/xiaomi-dash)
-- My wallet
-- Everyone in the community
+- Screen refresh rate from [PenguinOS](https://github.com/Project-PenguinOS)
+- [Pentas](https://github.com/PenguinOS-Vanilla/android_packages_apps_Pentas) from [PenguinOS-Vanilla](https://github.com/PenguinOS-Vanilla)
+- [hardware_dolby](https://github.com/Ghosuto/hardware_dolby) a.k.a. LunarisDolby from [Ghosuto](https://github.com/Ghosuto)
+- [LineageOS](https://github.com/LineageOS)
+- Some references from [xiaomi-dash](https://github.com/xiaomi-dash) & [oss-dash](https://github.com/oss-dash)
+
 
 ## License
 
