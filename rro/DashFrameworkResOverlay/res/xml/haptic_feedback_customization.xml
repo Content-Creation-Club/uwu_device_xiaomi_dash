@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Xiaomi's ODM maps the standard effect IDs in /odm/etc/build.prop. -->
+<haptic-feedback-constants>
+    <!-- LONG_PRESS: sys.haptic.long.press -->
+    <constant id="0">
+        <vibration-effect><predefined-effect name="click" /></vibration-effect>
+    </constant>
+    <!-- VIRTUAL_KEY: sys.haptic.tap.normal -->
+    <constant id="1">
+        <vibration-effect><predefined-effect name="thud" /></vibration-effect>
+    </constant>
+    <!-- KEYBOARD_TAP: sys.haptic.keyboard (ODM effect 7) -->
+    <constant id="3">
+        <vibration-effect><predefined-effect name="ringtone_2" /></vibration-effect>
+    </constant>
+    <!-- CLOCK_TICK: sys.haptic.mesh.normal -->
+    <constant id="4">
+        <vibration-effect><predefined-effect name="heavy_click" /></vibration-effect>
+    </constant>
+    <!-- TOGGLE_ON: sys.haptic.switch (ODM effect 9) -->
+    <constant id="21">
+        <vibration-effect><predefined-effect name="ringtone_4" /></vibration-effect>
+    </constant>
+    <!-- TOGGLE_OFF: sys.haptic.button_small -->
+    <constant id="22">
+        <vibration-effect><predefined-effect name="pop" /></vibration-effect>
+    </constant>
+    <!-- GESTURE_THRESHOLD_ACTIVATE: back gesture -->
+    <constant id="23">
+        <vibration-effect><predefined-effect name="click" /></vibration-effect>
+    </constant>
+    <!-- SEGMENT_TICK: sys.haptic.gear_heavy (ODM effect 6) -->
+    <constant id="26">
+        <vibration-effect><predefined-effect name="ringtone_1" /></vibration-effect>
+    </constant>
+    <!-- SEGMENT_FREQUENT_TICK: sys.haptic.gear_light -->
+    <constant id="27">
+        <vibration-effect><predefined-effect name="heavy_click" /></vibration-effect>
+    </constant>
+</haptic-feedback-constants>

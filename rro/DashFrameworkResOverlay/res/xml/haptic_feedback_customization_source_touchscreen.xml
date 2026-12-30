@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<haptic-feedback-constants>
+    <!-- SCROLL_LIMIT: sys.haptic.scroll.edge (ODM effect 7) -->
+    <constant id="20">
+        <vibration-effect><predefined-effect name="ringtone_2" /></vibration-effect>
+    </constant>
+</haptic-feedback-constants>
