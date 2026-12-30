@@ -1,0 +1,2939 @@
+# uwuAOSP 17.0.205 (frameworks/base 7e33c3d33).
+# Includes dual-ambient-light, brightness-memory, dash display and power hooks,
+# and Pentas focus integration (28278339f..43dcb838f inclusive), adapted for Moment.
+# DisplayManager: Add requestMaxRefreshRate() API (LuK1337, LineageOS frameworks/base)
+# e082f54b3058b801ad6b051c0ac4d68f45144658 / I1c413eb3bf586da5a8a7199b4cc7e37d7843df06
+
+diff --git a/core/java/android/hardware/display/DisplayManager.java b/core/java/android/hardware/display/DisplayManager.java
+--- a/core/java/android/hardware/display/DisplayManager.java
++++ b/core/java/android/hardware/display/DisplayManager.java
+@@ -2162,6 +2162,23 @@ public final class DisplayManager {
+         mGlobal.requestDisplayModes(displayId, modeIds);
+     }
+ 
++    /**
++     * Allows internal application to restrict max refresh rate of the display
++     *
++     * @param displayId display that restriction will be applied to
++     * @param maxRefreshRate max allowed refresh rate, 0 removes the restriction
++     *
++     * @hide
++     */
++    @RequiresPermission("android.permission.RESTRICT_DISPLAY_MODES")
++    public void requestMaxRefreshRate(int displayId, float maxRefreshRate) {
++        if (Float.isNaN(maxRefreshRate) || maxRefreshRate < 0) {
++            throw new IllegalArgumentException(
++                    "requestMaxRefreshRate: maxRefreshRate must be a non-negative number");
++        }
++        mGlobal.requestMaxRefreshRate(displayId, maxRefreshRate);
++    }
++
+     /**
+      * Gets the mapping between the doze brightness sensor values and brightness values. The doze
+      * brightness sensor is a light sensor used to determine the brightness while the device is
+diff --git a/core/java/android/hardware/display/DisplayManagerGlobal.java b/core/java/android/hardware/display/DisplayManagerGlobal.java
+--- a/core/java/android/hardware/display/DisplayManagerGlobal.java
++++ b/core/java/android/hardware/display/DisplayManagerGlobal.java
+@@ -1543,6 +1543,20 @@ public final class DisplayManagerGlobal {
+         }
+     }
+ 
++    /**
++     * Sets max allowed refresh rate
++     *
++     * @hide
++     */
++    @RequiresPermission("android.permission.RESTRICT_DISPLAY_MODES")
++    public void requestMaxRefreshRate(int displayId, float maxRefreshRate) {
++        try {
++            mDm.requestMaxRefreshRate(mToken, displayId, maxRefreshRate);
++        } catch (RemoteException ex) {
++            throw ex.rethrowFromSystemServer();
++        }
++    }
++
+     /**
+      * @param displayId The ID of the display
+      * @return The highest HDR/SDR ratio of the ratios defined in Display Device Config. If no
+diff --git a/core/java/android/hardware/display/IDisplayManager.aidl b/core/java/android/hardware/display/IDisplayManager.aidl
+--- a/core/java/android/hardware/display/IDisplayManager.aidl
++++ b/core/java/android/hardware/display/IDisplayManager.aidl
+@@ -276,6 +276,10 @@ interface IDisplayManager {
+     @EnforcePermission("RESTRICT_DISPLAY_MODES")
+     void requestDisplayModes(in IBinder token, int displayId, in @nullable int[] modeIds);
+ 
++    // Restricts max refresh rate to specified value, 0 removes the restriction.
++    @EnforcePermission("RESTRICT_DISPLAY_MODES")
++    void requestMaxRefreshRate(in IBinder token, int displayId, float maxRefreshRate);
++
+     // Get the highest defined HDR/SDR ratio for a display.
+     float getHighestHdrSdrRatio(int displayId);
+ 
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -1662,6 +1662,9 @@
+     <!-- Light sensor event rate in milliseconds for automatic brightness control. -->
+     <integer name="config_autoBrightnessLightSensorRate">250</integer>
+ 
++    <!-- Optional system-server curve editor for the default internal display. -->
++    <string name="config_brightnessCurvePolicy" translatable="false" />
++
+     <!-- The maximum range of gamma adjustment possible using the screen
+          auto-brightness adjustment setting. -->
+     <fraction name="config_autoBrightnessAdjustmentMaxGamma">300%</fraction>
+@@ -6119,6 +6122,11 @@
+          auto-brightness. If unset, then it just gets the default sensor of type TYPE_LIGHT. -->
+     <string name="config_displayLightSensorType" translatable="false" />
+ 
++    <!-- Optional system-server device policies for the default internal display. -->
++    <string name="config_ambientLightPolicy" translatable="false" />
++    <string name="config_deviceBrightnessPolicy" translatable="false" />
++    <string name="config_deviceBrightnessRampPolicy" translatable="false" />
++
+     <!-- Whether or not to enable automatic heap dumps for the system server on debuggable builds. -->
+     <bool name="config_debugEnableAutomaticSystemServerHeapDumps">false</bool>
+ 
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -2206,6 +2206,7 @@
+   <java-symbol type="dimen" name="task_height_of_minimized_mode" />
+   <java-symbol type="fraction" name="config_screenAutoBrightnessDozeScaleFactor" />
+   <java-symbol type="bool" name="config_allowPriorityVibrationsInLowPowerMode" />
++  <java-symbol type="string" name="config_brightnessCurvePolicy" />
+   <java-symbol type="fraction" name="config_autoBrightnessAdjustmentMaxGamma" />
+   <java-symbol type="integer" name="config_autoBrightnessBrighteningLightDebounce"/>
+   <java-symbol type="integer" name="config_autoBrightnessDarkeningLightDebounce"/>
+@@ -4758,6 +4759,9 @@
+ 
+   <!-- For Auto-Brightness -->
+   <java-symbol type="string" name="config_displayLightSensorType" />
++  <java-symbol type="string" name="config_ambientLightPolicy" />
++  <java-symbol type="string" name="config_deviceBrightnessPolicy" />
++  <java-symbol type="string" name="config_deviceBrightnessRampPolicy" />
+ 
+   <java-symbol type="dimen" name="notification_min_height" />
+ 
+diff --git a/media/jni/android_media_MediaCodec.cpp b/media/jni/android_media_MediaCodec.cpp
+--- a/media/jni/android_media_MediaCodec.cpp
++++ b/media/jni/android_media_MediaCodec.cpp
+@@ -49,6 +49,7 @@
+ 
+ #include <android_runtime/android_hardware_HardwareBuffer.h>
+ 
++#include <android-base/properties.h>
+ #include <android-base/stringprintf.h>
+ 
+ #include <binder/MemoryDealer.h>
+@@ -68,6 +69,7 @@
+ #include <media/stagefright/foundation/ALooper.h>
+ #include <media/stagefright/foundation/AMessage.h>
+ #include <media/stagefright/foundation/AString.h>
++#include <media/stagefright/foundation/MediaDefs.h>
+ #include <media/stagefright/MediaErrors.h>
+ #include <media/stagefright/PersistentSurface.h>
+ #include <mediadrm/DrmUtils.h>
+@@ -374,24 +376,32 @@
+     return mCodec->setCallback(mCallbackNotification);
+ }
+ 
++sp<Surface> JMediaCodec::makeOutputSurface(const sp<Surface>& surface) const {
++    const auto output = mediaflagtools::surfaceToSurfaceType(surface);
++#if !COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_MEDIA_MIGRATION)
++    // An IGBP does not carry the BLAST layer handle needed by SF 31115.
++    // Keep the codec's independent producer connection, including on surface switches.
++    if (output && mDolbyVisionOutput) {
++        return sp<Surface>::make(output, true, surface->getSurfaceControlHandle());
++    }
++#endif
++    return mediaflagtools::surfaceTypeToSurface(output, true);
++}
++
+ status_t JMediaCodec::configure(
+         const sp<AMessage> &format,
+-        const sp<MediaSurfaceType> &surface,
++        const sp<Surface> &surface,
+         const sp<ICrypto> &crypto,
+         const sp<IDescrambler> &descrambler,
+         int flags) {
+-    sp<Surface> client;
+-    if (surface != NULL) {
+-        mSurfaceTextureClient = mediaflagtools::surfaceTypeToSurface(surface, true);
+-    } else {
+-        mSurfaceTextureClient.clear();
+-    }
+-
+     constexpr int32_t CONFIGURE_FLAG_ENCODE = 1;
+     AString mime;
+     CHECK(format->findString("mime", &mime));
+     mGraphicOutput = (mime.startsWithIgnoreCase("video/") || mime.startsWithIgnoreCase("image/"))
+             && !(flags & CONFIGURE_FLAG_ENCODE);
++    mDolbyVisionOutput = mGraphicOutput && mime.equalsIgnoreCase(MEDIA_MIMETYPE_VIDEO_DOLBY_VISION)
++            && base::GetProperty("ro.product.device", "") == "dash";
++    mSurfaceTextureClient = makeOutputSurface(surface);
+     mHasCryptoOrDescrambler = (crypto != nullptr) || (descrambler != nullptr);
+     mCrypto = crypto;
+ 
+@@ -399,11 +409,8 @@
+             format, mSurfaceTextureClient, crypto, descrambler, flags);
+ }
+ 
+-status_t JMediaCodec::setSurface(const sp<MediaSurfaceType> &surface) {
+-    sp<Surface> client;
+-    if (surface != NULL) {
+-        client = mediaflagtools::surfaceTypeToSurface(surface, true);
+-    }
++status_t JMediaCodec::setSurface(const sp<Surface> &surface) {
++    sp<Surface> client = makeOutputSurface(surface);
+     status_t err = mCodec->setSurface(client);
+     if (err == OK) {
+         mSurfaceTextureClient = client;
+@@ -1851,12 +1858,10 @@
+         return;
+     }
+ 
+-    sp<MediaSurfaceType> surface;
++    sp<Surface> surface;
+     if (jsurface != NULL) {
+-        sp<Surface> tempSurface(android_view_Surface_getSurface(env, jsurface));
+-        if (tempSurface != NULL) {
+-            surface = mediaflagtools::surfaceToSurfaceType(tempSurface);
+-        } else {
++        surface = android_view_Surface_getSurface(env, jsurface);
++        if (surface == nullptr) {
+             jniThrowException(
+                     env,
+                     "java/lang/IllegalArgumentException",
+@@ -1891,12 +1896,10 @@
+         return;
+     }
+ 
+-    sp<MediaSurfaceType> surface;
++    sp<Surface> surface;
+     if (jsurface != NULL) {
+-        sp<Surface> tempSurface(android_view_Surface_getSurface(env, jsurface));
+-        if (tempSurface != NULL) {
+-            surface = mediaflagtools::surfaceToSurfaceType(tempSurface);
+-        } else {
++        surface = android_view_Surface_getSurface(env, jsurface);
++        if (surface == nullptr) {
+             jniThrowException(
+                     env,
+                     "java/lang/IllegalArgumentException",
+diff --git a/media/jni/android_media_MediaCodec.h b/media/jni/android_media_MediaCodec.h
+--- a/media/jni/android_media_MediaCodec.h
++++ b/media/jni/android_media_MediaCodec.h
+@@ -72,12 +72,12 @@
+ 
+     status_t configure(
+             const sp<AMessage> &format,
+-            const sp<MediaSurfaceType> &surface,
++            const sp<Surface> &surface,
+             const sp<ICrypto> &crypto,
+             const sp<IDescrambler> &descrambler,
+             int flags);
+ 
+-    status_t setSurface(const sp<MediaSurfaceType> &surface);
++    status_t setSurface(const sp<Surface> &surface);
+ 
+     status_t detachOutputSurface();
+ 
+@@ -205,6 +205,8 @@
+         kWhatFirstTunnelFrameReady,
+     };
+ 
++    sp<Surface> makeOutputSurface(const sp<Surface>& surface) const;
++
+     jclass mClass;
+     jweak mObject;
+     sp<Surface> mSurfaceTextureClient;
+@@ -213,6 +215,7 @@
+     sp<MediaCodec> mCodec;
+     AString mNameAtCreation;
+     bool mGraphicOutput{false};
++    bool mDolbyVisionOutput{false};
+     bool mHasCryptoOrDescrambler{false};
+     std::once_flag mReleaseFlag;
+     std::once_flag mAsyncReleaseFlag;
+diff --git a/services/core/java/com/android/server/display/AmbientLightPolicy.java b/services/core/java/com/android/server/display/AmbientLightPolicy.java
+new file mode 100644
+--- /dev/null
++++ b/services/core/java/com/android/server/display/AmbientLightPolicy.java
+@@ -0,0 +1,49 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.server.display;
++
++import java.io.PrintWriter;
++
++/** Raw environment-light policy for a single display. All timers use elapsed milliseconds. @hide */
++public interface AmbientLightPolicy {
++    @FunctionalInterface
++    interface LuxThreshold {
++        float at(float lux);
++    }
++
++    record Environment(String uniqueDisplayId, boolean isDefaultDisplay, boolean isInternalDisplay,
++            int warmUpTimeMs, int lightSensorRateMs, int horizonShortMs, int horizonLongMs,
++            long brighteningDebounceMs, long darkeningDebounceMs, float hbmMinLux,
++            LuxThreshold defaultBrighteningThreshold, LuxThreshold defaultDarkeningThreshold) {}
++
++    interface Callbacks {
++        void onAmbientLux(float lux, boolean updateLux, boolean updateBrightness,
++                float displayBrightThreshold, float displayDarkThreshold);
++        void onFailure(RuntimeException failure);
++    }
++
++    // Except for dump, these methods run on the automatic brightness handler.
++    void setCallbacks(Callbacks callbacks);
++    void start(long nowElapsedMs, long sensorEnableElapsedMs);
++    void stop();
++    void dispose();
++    void onPrimarySample(long eventElapsedMs, float lux);
++    void onCurrentPrimarySample(long eventElapsedMs, long registeredElapsedMs, float lux);
++    float[] getPrimaryHistoryValues();
++    long[] getPrimaryHistoryTimestamps();
++    float getLastPrimaryLux();
++    void dump(PrintWriter writer);
++}
+diff --git a/services/core/java/com/android/server/display/AutomaticBrightnessController.java b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
+--- a/services/core/java/com/android/server/display/AutomaticBrightnessController.java
++++ b/services/core/java/com/android/server/display/AutomaticBrightnessController.java
+@@ -56,6 +56,7 @@
+ import com.android.internal.display.BrightnessSynchronizer;
+ import com.android.internal.os.BackgroundThread;
+ import com.android.server.EventLogTags;
++import com.android.server.display.BrightnessMappingStrategy.PhysicalMappingStrategy;
+ import com.android.server.display.brightness.BrightnessEvent;
+ import com.android.server.display.brightness.clamper.BrightnessClamperController;
+ import com.android.server.display.config.HysteresisLevels;
+@@ -203,6 +204,9 @@
+ 
+     // True if mAmbientLux holds a valid value.
+     private boolean mAmbientLuxValid;
++    private final PhysicalMappingStrategy mCurveMapper;
++    private boolean mCurveInteractive;
++    private Runnable mNativeHandoff;
+ 
+     // The ambient light level threshold at which to brighten or darken the screen.
+     private float mAmbientBrighteningThreshold;
+@@ -292,6 +296,18 @@
+ 
+     private boolean mAutoBrightnessOneShot;
+ 
++    private AmbientLightPolicy mAmbientPolicy;
++    private AmbientLightPolicy.Callbacks mAmbientSession;
++    private RuntimeException mAmbientPolicyFailure;
++    private boolean mAmbientOneShotRequested;
++    // Keep native ALS running until it can replace an invalid policy estimate.
++    private boolean mAmbientOneShotPending;
++    private boolean mPrimaryListenerRegistered;
++    private long mLightSensorEnableElapsedMs;
++    private long mRegistrationNanos;
++    private long mLastPrimaryNanos = -1;
++    private boolean mHasValidPrimarySample;
++
+     AutomaticBrightnessController(Callbacks callbacks, Looper looper,
+             SensorManager sensorManager, Sensor lightSensor,
+             SparseArray<BrightnessMappingStrategy> brightnessMappingStrategyMap,
+@@ -342,6 +358,8 @@
+         mCallbacks = callbacks;
+         mSensorManager = sensorManager;
+         mCurrentBrightnessMapper = brightnessMappingStrategyMap.get(AUTO_BRIGHTNESS_MODE_DEFAULT);
++        mCurveMapper = mCurrentBrightnessMapper instanceof PhysicalMappingStrategy pm
++                && pm.hasCurvePolicy() ? pm : null;
+         mScreenBrightnessRangeMinimum = brightnessMin;
+         mScreenBrightnessRangeMaximum = brightnessMax;
+         mLightSensorWarmUpTimeConfig = lightSensorWarmUpTime;
+@@ -385,7 +403,14 @@
+ 
+         // Use the given short-term model
+         if (userNits != BrightnessMappingStrategy.INVALID_NITS) {
+-            setScreenBrightnessByUser(userLux, getBrightnessFromNits(userNits));
++            float brightness = getBrightnessFromNits(userNits);
++            if (usesCurvePolicy() && userLux != INVALID_LUX && Float.isFinite(brightness)) {
++                // The first configure supplies the caller's config. Keep its native handoff
++                // available until then, without seeding the editor or changing its adjustment.
++                mNativeHandoff = () -> addNativePoint(userLux, brightness);
++            } else {
++                setScreenBrightnessByUser(userLux, brightness);
++            }
+         }
+     }
+ 
+@@ -422,7 +447,10 @@
+         if (brightnessEvent != null) {
+             brightnessEvent.setLux(
+                     mAmbientLuxValid ? mAmbientLux : PowerManager.BRIGHTNESS_INVALID_FLOAT);
+-            if (mAmbientLightRingBuffer.size() > 0) {
++            if (mAmbientSession != null) {
++                final float last = mAmbientPolicy.getLastPrimaryLux();
++                if (Float.isFinite(last)) brightnessEvent.setLastReadLux(last);
++            } else if (mAmbientLightRingBuffer.size() > 0) {
+                 brightnessEvent.setLastReadLux(
+                         mAmbientLightRingBuffer.getLux(mAmbientLightRingBuffer.size() - 1));
+             }
+@@ -483,14 +511,20 @@
+         if (userChangedBrightness && enable) {
+             // Update the brightness curve with the new user control point. It's critical this
+             // happens after we update the autobrightness adjustment since it may reset it.
+-            changed |= setScreenBrightnessByUser(brightness);
++            changed |= commitScreenBrightness(brightness);
+         }
+         final boolean userInitiatedChange =
+                 userChangedBrightness || userChangedAutoBrightnessAdjustment;
+         if (userInitiatedChange && enable) {
+             prepareBrightnessAdjustmentSample();
+         }
+-        changed |= setLightSensorEnabled(enable);
++        final boolean newlyEnabled = setLightSensorEnabled(enable);
++        changed |= newlyEnabled;
++        // Apply a policy handoff even when another configuration change needs a brightness update.
++        final boolean policyHandoff = autoBrightnessOneShot ? mAmbientSession != null
++                : mAmbientPolicy != null && mAutoBrightnessOneShot;
++        mAmbientOneShotRequested = autoBrightnessOneShot;
++        updateAmbientPolicyState(newlyEnabled);
+ 
+         boolean isBrightnessThrottled = mBrightnessClamperController.isThrottled();
+         if (mIsBrightnessThrottled != isBrightnessThrottled) {
+@@ -499,15 +533,125 @@
+             changed = true;
+         }
+ 
++        if (!changed || policyHandoff) {
++            handleSettingsChange(autoBrightnessOneShot);
++        }
+         if (changed) {
+             updateAutoBrightness(false /*sendUpdate*/, userInitiatedChange);
+-        } else {
+-            handleSettingsChange(autoBrightnessOneShot);
+         }
+     }
+ 
+     public void stop() {
++        if (mCurveMapper != null) {
++            if (mHandler.getLooper().isCurrentThread()) {
++                mCurveMapper.clearCurvePoints();
++            } else {
++                mHandler.post(mCurveMapper::clearCurvePoints);
++            }
++        }
+         setLightSensorEnabled(false);
++        if (mAmbientPolicy != null) {
++            mAmbientSession = null;
++            try {
++                mAmbientPolicy.dispose();
++            } catch (RuntimeException e) {
++                Slog.e(TAG, "Error disposing ambient light policy", e);
++            }
++            mAmbientPolicy = null;
++        }
++    }
++
++    void setAmbientLightPolicy(AmbientLightPolicy policy) {
++        mAmbientPolicy = policy;
++    }
++
++    private void updateAmbientPolicyState(boolean newlyEnabled) {
++        if (!mAmbientOneShotRequested) mAmbientOneShotPending = false;
++        if (mAmbientPolicy == null) return;
++        final boolean interactive = mDisplayState == Display.STATE_ON
++                && isInteractivePolicy(mDisplayPolicy);
++        if (!interactive) mAmbientPolicyFailure = null; // Retry on the next interactive wake.
++        final boolean active = interactive && mLightSensorEnabled && mAmbientPolicyFailure == null
++                && !mAmbientOneShotRequested && getMode() == AUTO_BRIGHTNESS_MODE_DEFAULT;
++        if (active == (mAmbientSession != null)) return;
++
++        if (!active) {
++            mAmbientSession = null; // Ignore callbacks from the outgoing policy.
++            final boolean oneShot = mAmbientOneShotRequested && mLightSensorEnabled;
++            mAmbientOneShotPending = oneShot && !mAmbientLuxValid;
++            try {
++                mAmbientPolicy.stop();
++            } catch (RuntimeException e) {
++                mAmbientPolicyFailure = e;
++                Slog.e(TAG, "Error stopping ambient light policy", e);
++            }
++            if (oneShot && mAmbientLuxValid) {
++                mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
++                mAmbientLightRingBuffer.clear();
++            } else {
++                resetAmbientEstimator(!newlyEnabled);
++            }
++            return;
++        }
++
++        resetAmbientEstimator(!newlyEnabled);
++        try {
++            mAmbientSession = new AmbientLightPolicy.Callbacks() {
++                @Override
++                public void onAmbientLux(float lux, boolean updateLux,
++                        boolean updateBrightness, float bright, float dark) {
++                    if (mAmbientSession != this) return;
++                    if (updateLux) {
++                        if (!Float.isFinite(lux) || lux < 0 || !Float.isFinite(bright)
++                                || !Float.isFinite(dark)) {
++                            throw new IllegalArgumentException("Invalid ambient estimate");
++                        }
++                        mPreThresholdLux = mAmbientLuxValid ? mAmbientLux : INVALID_LUX;
++                        setAmbientLux(lux); // Notify the native HBM controller and short-term model.
++                        mAmbientLuxValid = true;
++                        mAmbientBrighteningThreshold = bright;
++                        mAmbientDarkeningThreshold = dark;
++                    }
++                    if (updateBrightness) updateAutoBrightness(true, false);
++                }
++
++                @Override
++                public void onFailure(RuntimeException failure) {
++                    if (mAmbientSession == this) failAmbientPolicy(failure, true);
++                }
++            };
++            mAmbientPolicy.setCallbacks(mAmbientSession);
++            // This listener generation owns every MAIN event from its registration onward.
++            mAmbientPolicy.start(TimeUnit.NANOSECONDS.toMillis(mRegistrationNanos),
++                    mLightSensorEnableElapsedMs);
++        } catch (RuntimeException e) {
++            // start runs on this handler; no primary event has run on the new listener yet.
++            failAmbientPolicy(e, !mPrimaryListenerRegistered);
++        }
++    }
++
++    private void resetAmbientEstimator(boolean renewListener) {
++        mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
++        mAmbientLightRingBuffer.clear();
++        mAmbientLuxValid = false;
++        mPreThresholdLux = INVALID_LUX;
++        mRecentLightSamples = 0;
++        if (renewListener && mLightSensorEnabled) {
++            unregisterPrimaryListener();
++            registerPrimaryListener();
++        }
++    }
++
++    private void failAmbientPolicy(RuntimeException failure, boolean renewListener) {
++        mAmbientSession = null;
++        mAmbientPolicyFailure = failure;
++        Slog.e(TAG, "Ambient light policy failed; switching to primary ALS", failure);
++        try {
++            mAmbientPolicy.stop();
++        } catch (RuntimeException cleanupFailure) {
++            Slog.e(TAG, "Error stopping ambient light policy", cleanupFailure);
++        }
++        resetAmbientEstimator(renewListener);
+     }
+ 
+     public boolean hasUserDataPoints() {
+@@ -557,10 +701,14 @@
+ 
+     private void handleSettingsChange(boolean autoBrightnessOneShot) {
+         if (mAutoBrightnessOneShot && !autoBrightnessOneShot) {
+-            mSensorManager.registerListener(mLightSensorListener, mLightSensor,
+-                    mCurrentLightSensorRate * 1000, mHandler);
++            mAmbientOneShotPending = false;
++            if (mAmbientSession == null && mLightSensorEnabled && !mPrimaryListenerRegistered) {
++                registerPrimaryListener();
++            }
+         } else if (!mAutoBrightnessOneShot && autoBrightnessOneShot) {
+-            mSensorManager.unregisterListener(mLightSensorListener);
++            if (mAmbientSession == null && !mAmbientOneShotPending) {
++                unregisterPrimaryListener();
++            }
+         }
+         mAutoBrightnessOneShot = autoBrightnessOneShot;
+     }
+@@ -574,7 +722,8 @@
+         if (mLoggingEnabled) {
+             Slog.d(TAG, "Display policy transitioning from " + oldPolicy + " to " + policy);
+         }
+-        if (!isInteractivePolicy(policy) && isInteractivePolicy(oldPolicy) && !isInIdleMode()) {
++        if (!isInteractivePolicy(policy) && isInteractivePolicy(oldPolicy) && !isInIdleMode()
++                && !usesCurvePolicy()) {
+             mHandler.sendEmptyMessageDelayed(MSG_INVALIDATE_CURRENT_SHORT_TERM_MODEL,
+                     mCurrentBrightnessMapper.getShortTermModelTimeout());
+         } else if (isInteractivePolicy(policy) && !isInteractivePolicy(oldPolicy)) {
+@@ -588,6 +737,39 @@
+                 || policy == DisplayPowerRequest.POLICY_DIM;
+     }
+ 
++    boolean hasCurvePolicy() {
++        return mCurveMapper != null && mCurveMapper.hasCurvePolicy();
++    }
++
++    private boolean usesCurvePolicy() {
++        return mCurveMapper != null && mCurveMapper == mCurrentBrightnessMapper
++                && mCurveMapper.usesCurvePolicy();
++    }
++
++    void setCurveInteractive(boolean interactive) {
++        if (mCurveMapper == null || !mCurveMapper.usesCurvePolicy()
++                || interactive == mCurveInteractive) return;
++        mCurveInteractive = interactive;
++        mCurveMapper.updatePolicy(policy -> {
++            policy.setInteractive(interactive, SystemClock.elapsedRealtime());
++            return false;
++        });
++    }
++
++    private boolean commitScreenBrightness(float brightness) {
++        if (usesCurvePolicy()) {
++            if (!mAmbientLuxValid || !Float.isFinite(mAmbientLux) || mAmbientLux < 0
++                    || !Float.isFinite(brightness)) return false;
++            float cap = mBrightnessClamperController.getMaxBrightness();
++            if (mBrightnessClamperController.isThrottled() && (brightness >= cap
++                    || BrightnessSynchronizer.floatEquals(brightness, cap))) return false;
++            mCurveMapper.commitCurvePoint(mAmbientLux, brightness);
++            if (usesCurvePolicy()) return true;
++            // The policy failed. Process the same real edit using the native short-term model.
++        }
++        return setScreenBrightnessByUser(brightness);
++    }
++
+     private boolean setScreenBrightnessByUser(float brightness) {
+         if (!mAmbientLuxValid) {
+             // If we don't have a valid ambient lux then we don't have a valid brightness anyway,
+@@ -598,15 +780,26 @@
+     }
+ 
+     private boolean setScreenBrightnessByUser(float lux, float brightness) {
+-        if (lux == INVALID_LUX || Float.isNaN(brightness)) {
++        // Constructor handoff, RBC re-anchoring and idle replay are not new user edits.
++        if (usesCurvePolicy() || lux == INVALID_LUX || Float.isNaN(brightness)) {
+             return false;
+         }
++        addNativePoint(lux, brightness);
++        return true;
++    }
++
++    private void addNativePoint(float lux, float brightness) {
+         mCurrentBrightnessMapper.addUserDataPoint(lux, brightness);
+         mShortTermModel.setUserBrightness(lux, brightness);
+-        return true;
+     }
+ 
+     public void resetShortTermModel() {
++        mNativeHandoff = null;
++        if (mCurveMapper != null) mCurveMapper.clearCurvePoints();
++        resetCurrentShortTermModel();
++    }
++
++    private void resetCurrentShortTermModel() {
+         mCurrentBrightnessMapper.clearUserDataPoints();
+         mShortTermModel.reset();
+         Slog.i(TAG, "Resetting short term model");
+@@ -614,8 +807,18 @@
+ 
+     public boolean setBrightnessConfiguration(BrightnessConfiguration configuration,
+             boolean shouldResetShortTermModel) {
++        if (mNativeHandoff != null) {
++            if (mCurrentBrightnessMapper == mCurveMapper && configuration != null
++                    && !configuration.equals(mCurveMapper.getDefaultConfig())) {
++                mNativeHandoff.run();
++            }
++            mNativeHandoff = null;
++        }
+         boolean changed = mBrightnessMappingStrategyMap.get(AUTO_BRIGHTNESS_MODE_DEFAULT)
+                                   .setBrightnessConfiguration(configuration);
++        if (isInIdleMode() && shouldResetShortTermModel && mCurveMapper != null) {
++            mCurveMapper.clearCurvePoints();
++        }
+         if (!isInIdleMode() && shouldResetShortTermModel) {
+             resetShortTermModel();
+             changed = true;
+@@ -685,6 +888,12 @@
+         ipw.println("mLastObservedLuxTime=" + TimeUtils.formatUptime(mLastObservedLuxTime));
+         ipw.println("mRecentLightSamples=" + mRecentLightSamples);
+         ipw.println("mAmbientLightRingBuffer=" + mAmbientLightRingBuffer);
++        final AmbientLightPolicy policy = mAmbientPolicy;
++        if (policy != null) {
++            ipw.println("mAmbientPolicyActive=" + (mAmbientSession != null));
++            ipw.println("mAmbientPolicyFailure=" + mAmbientPolicyFailure);
++            policy.dump(ipw);
++        }
+         ipw.println("mScreenAutoBrightness=" + mScreenAutoBrightness);
+         ipw.println("mDisplayPolicy=" + DisplayPowerRequest.policyToString(mDisplayPolicy));
+         ipw.println("mShortTermModel=");
+@@ -721,11 +930,13 @@
+     }
+ 
+     public float[] getLastSensorValues() {
+-        return mAmbientLightRingBuffer.getAllLuxValues();
++        return mAmbientSession != null ? mAmbientPolicy.getPrimaryHistoryValues()
++                : mAmbientLightRingBuffer.getAllLuxValues();
+     }
+ 
+     public long[] getLastSensorTimestamps() {
+-        return mAmbientLightRingBuffer.getAllTimestamps();
++        return mAmbientSession != null ? mAmbientPolicy.getPrimaryHistoryTimestamps()
++                : mAmbientLightRingBuffer.getAllTimestamps();
+     }
+ 
+     private String configStateToString(int state) {
+@@ -748,11 +959,12 @@
+                 mLightSensorEnableTime = mClock.uptimeMillis();
+                 mCurrentLightSensorRate = mInitialLightSensorRate;
+                 registerForegroundAppUpdater();
+-                mSensorManager.registerListener(mLightSensorListener, mLightSensor,
+-                        mCurrentLightSensorRate * 1000, mHandler);
++                registerPrimaryListener();
++                mLightSensorEnableElapsedMs = TimeUnit.NANOSECONDS.toMillis(mRegistrationNanos);
+                 return true;
+             }
+         } else if (mLightSensorEnabled) {
++            mAmbientOneShotPending = false;
+             mLightSensorEnabled = false;
+             mAmbientLuxValid = !mResetAmbientLuxAfterWarmUpConfig;
+             if (!mAmbientLuxValid) {
+@@ -766,19 +978,56 @@
+             mCurrentLightSensorRate = -1;
+             mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
+             unregisterForegroundAppUpdater();
+-            mSensorManager.unregisterListener(mLightSensorListener);
++            unregisterPrimaryListener();
+         }
+         return false;
+     }
+ 
+-    private void handleLightSensorEvent(long time, float lux) {
++    private void registerPrimaryListener() {
++        // Distinct listener identity invalidates queued callbacks from old estimator sessions.
++        mLightSensorListener = createPrimaryListener();
++        mHasValidPrimarySample = false;
++        mLastPrimaryNanos = -1;
++        mRegistrationNanos = mClock.elapsedRealtimeNanos();
++        registerPrimaryListenerAtCurrentRate();
++    }
++
++    private void registerPrimaryListenerAtCurrentRate() {
++        mPrimaryListenerRegistered = mSensorManager.registerListener(mLightSensorListener,
++                mLightSensor, mCurrentLightSensorRate * 1000, mHandler);
++    }
++
++    private void unregisterPrimaryListener() {
++        if (mPrimaryListenerRegistered) {
++            mSensorManager.unregisterListener(mLightSensorListener);
++            mPrimaryListenerRegistered = false;
++        }
++    }
++
++    private void handleLightSensorEvent(long time, float lux, boolean cached) {
+         Trace.traceCounter(Trace.TRACE_TAG_POWER, "ALS", (int) lux);
+         mHandler.removeMessages(MSG_UPDATE_AMBIENT_LUX);
+ 
+-        if (mAmbientLightRingBuffer.size() == 0) {
+-            // switch to using the steady-state sample rate after grabbing the initial light sample
++        if (!mHasValidPrimarySample) {
++            mHasValidPrimarySample = true;
+             adjustLightSensorRate(mNormalLightSensorRate);
+         }
++        if (mAmbientSession != null) {
++            mRecentLightSamples++;
++            mLastObservedLux = lux;
++            mLastObservedLuxTime = time;
++            try {
++                if (cached) {
++                    mAmbientPolicy.onCurrentPrimarySample(time,
++                            TimeUnit.NANOSECONDS.toMillis(mRegistrationNanos), lux);
++                } else {
++                    mAmbientPolicy.onPrimarySample(time, lux);
++                }
++            } catch (RuntimeException e) {
++                failAmbientPolicy(e, true);
++            }
++            return;
++        }
+         applyLightSensorMeasurement(time, lux);
+         updateAmbientLux(time);
+     }
+@@ -801,9 +1050,8 @@
+                         "currentRate=" + lightSensorRate);
+             }
+             mCurrentLightSensorRate = lightSensorRate;
+-            mSensorManager.unregisterListener(mLightSensorListener);
+-            mSensorManager.registerListener(mLightSensorListener, mLightSensor,
+-                    lightSensorRate * 1000, mHandler);
++            unregisterPrimaryListener();
++            registerPrimaryListenerAtCurrentRate();
+         }
+     }
+ 
+@@ -834,7 +1082,10 @@
+         mBrightnessRangeController.onAmbientLuxChange(mAmbientLux);
+ 
+         // If the short term model was invalidated and the change is drastic enough, reset it.
+-        mShortTermModel.maybeReset(mAmbientLux);
++        if (mCurveMapper != null && mCurveMapper.usesCurvePolicy()) {
++            mCurveMapper.updatePolicy(policy -> policy.onAcceptedLux(mAmbientLux));
++        }
++        if (!usesCurvePolicy()) mShortTermModel.maybeReset(mAmbientLux);
+     }
+ 
+     private float calculateAmbientLux(long now, long horizon) {
+@@ -957,7 +1208,13 @@
+                         "mAmbientLightRingBuffer=" + mAmbientLightRingBuffer + ", " +
+                         "mAmbientLux=" + mAmbientLux);
+             }
++            final boolean finishOneShotHandoff = mAmbientOneShotPending;
++            mAmbientOneShotPending = false;
+             updateAutoBrightness(true /* sendUpdate */, false /* isManuallySet */);
++            // Brightness hysteresis may keep the old brightness even though lux is now valid.
++            if (finishOneShotHandoff && mAutoBrightnessOneShot) {
++                unregisterPrimaryListener();
++            }
+         }
+ 
+         long nextBrightenTransition = nextAmbientLightBrighteningTransition(time);
+@@ -1076,8 +1333,8 @@
+         if (sendUpdate) {
+             mCallbacks.updateBrightness();
+         }
+-        if (mAutoBrightnessOneShot) {
+-            mSensorManager.unregisterListener(mLightSensorListener);
++        if (mAutoBrightnessOneShot && mAmbientSession == null) {
++            unregisterPrimaryListener();
+         }
+     }
+ 
+@@ -1221,10 +1478,10 @@
+         tempShortTermModel.set(mCurrentBrightnessMapper.getUserLux(),
+                 mCurrentBrightnessMapper.getUserBrightness(), /* valid= */ true);
+         mHandler.removeMessages(MSG_INVALIDATE_PAUSED_SHORT_TERM_MODEL);
+-        // Send delayed timeout
+-        mHandler.sendEmptyMessageAtTime(MSG_INVALIDATE_PAUSED_SHORT_TERM_MODEL,
+-                mClock.uptimeMillis()
+-                        + mCurrentBrightnessMapper.getShortTermModelTimeout());
++        if (!usesCurvePolicy()) {
++            mHandler.sendEmptyMessageAtTime(MSG_INVALIDATE_PAUSED_SHORT_TERM_MODEL,
++                    mClock.uptimeMillis() + mCurrentBrightnessMapper.getShortTermModelTimeout());
++        }
+ 
+         Slog.i(TAG, "mPreviousShortTermModel: " + mPausedShortTermModel);
+         // new brightness mapper
+@@ -1234,7 +1491,7 @@
+         // the new, reset stm.
+         // if previous stm is still valid then revalidate it
+         if (mPausedShortTermModel != null) {
+-            if (!mPausedShortTermModel.maybeReset(mAmbientLux)) {
++            if (!usesCurvePolicy() && !mPausedShortTermModel.maybeReset(mAmbientLux)) {
+                 setScreenBrightnessByUser(mPausedShortTermModel.mAnchor,
+                         mPausedShortTermModel.mBrightness);
+             }
+@@ -1254,13 +1511,23 @@
+             return;
+         }
+         Slog.i(TAG, "Switching to mode " + autoBrightnessModeToString(mode));
++        if (hasCurvePolicy() && (mCurrentBrightnessMapper == mCurveMapper
++                || mode == AUTO_BRIGHTNESS_MODE_DEFAULT)) {
++            boolean suspend = mode != AUTO_BRIGHTNESS_MODE_DEFAULT;
++            mCurveMapper.updatePolicy(policy -> {
++                policy.setSuspended(suspend);
++                return mCurveMapper.usesCurvePolicy();
++            });
++            if (!suspend && mCurveMapper.usesCurvePolicy()) mShortTermModel.reset();
++        }
+         if (mode == AUTO_BRIGHTNESS_MODE_IDLE
+                 || mCurrentBrightnessMapper.getMode() == AUTO_BRIGHTNESS_MODE_IDLE) {
+             switchModeAndShortTermModels(mode);
+         } else {
+-            resetShortTermModel();
++            resetCurrentShortTermModel();
+             mCurrentBrightnessMapper = mBrightnessMappingStrategyMap.get(mode);
+         }
++        updateAmbientPolicyState(false);
+         if (sendUpdate) {
+             update();
+         } else {
+@@ -1328,6 +1595,11 @@
+ 
+     public void recalculateSplines(boolean applyAdjustment, float[] adjustment) {
+         mCurrentBrightnessMapper.recalculateSplines(applyAdjustment, adjustment);
++        if (hasCurvePolicy() && mCurrentBrightnessMapper != mCurveMapper) {
++            // RBC can change while the default mapper is parked.
++            mCurveMapper.recalculateSplines(applyAdjustment, adjustment);
++            mCurveMapper.clearUserDataPoints();
++        }
+ 
+         // If rbc is turned on, off or there is a change in strength, we want to reset the short
+         // term model. Since the nits range at which brightness now operates has changed due to
+@@ -1387,7 +1659,7 @@
+             // Otherwise, we revalidate it.
+             if (!mIsValid && mAnchor != INVALID_LUX) {
+                 if (mCurrentBrightnessMapper.shouldResetShortTermModel(currentLux, mAnchor)) {
+-                    resetShortTermModel();
++                    resetCurrentShortTermModel();
+                 } else {
+                     mIsValid = true;
+                 }
+@@ -1460,26 +1732,38 @@
+         }
+     }
+ 
+-    private final SensorEventListener mLightSensorListener = new SensorEventListener() {
+-        @Override
+-        public void onSensorChanged(SensorEvent event) {
+-            if (mLightSensorEnabled) {
+-                // The time received from the sensor is in nano seconds, hence changing it to ms
++    private SensorEventListener mLightSensorListener;
++
++    private SensorEventListener createPrimaryListener() {
++        return new SensorEventListener() {
++            @Override
++            public void onSensorChanged(SensorEvent event) {
++                if (!mLightSensorEnabled || mLightSensorListener != this) return;
++                if (!Float.isFinite(event.values[0])) return;
+                 final long time = TimeUnit.NANOSECONDS.toMillis(event.timestamp);
+-                final float lux = event.values[0];
+-                if (Float.isNaN(lux)) {
+-                    Slog.e(TAG, "Light sensor reported NaN lux value, ignoring.");
+-                    return;
++                boolean cached = false;
++                if (mAmbientSession != null) {
++                    if (event.values[0] < 0 || event.timestamp < 0
++                            || event.timestamp < mLastPrimaryNanos
++                            || event.timestamp > mClock.elapsedRealtimeNanos()) return;
++                    if (event.timestamp < mRegistrationNanos) {
++                        // SensorService replays only a current event on the first registration
++                        // of a listener for an already-active on-change sensor.
++                        if (mHasValidPrimarySample
++                                || mLightSensor.getReportingMode() != Sensor.REPORTING_MODE_ON_CHANGE) {
++                            return;
++                        }
++                        cached = true;
++                    }
+                 }
+-                handleLightSensorEvent(time, lux);
++                mLastPrimaryNanos = event.timestamp;
++                handleLightSensorEvent(time, event.values[0], cached);
+             }
+-        }
+ 
+-        @Override
+-        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+-            // Not used.
+-        }
+-    };
++            @Override
++            public void onAccuracyChanged(Sensor sensor, int accuracy) {}
++        };
++    }
+ 
+     // Call back whenever the tasks stack changes, which includes tasks being created, removed, and
+     // moving to top.
+@@ -1508,6 +1792,10 @@
+          * processing the events from the sensor
+          */
+         long getSensorEventScaleTime();
++
++        default long elapsedRealtimeNanos() {
++            return TimeUnit.MILLISECONDS.toNanos(getSensorEventScaleTime());
++        }
+     }
+ 
+     /**
+@@ -1690,6 +1978,11 @@
+         public long getSensorEventScaleTime() {
+             return SystemClock.elapsedRealtime();
+         }
++
++        @Override
++        public long elapsedRealtimeNanos() {
++            return SystemClock.elapsedRealtimeNanos();
++        }
+     }
+ 
+     public static class Injector {
+diff --git a/services/core/java/com/android/server/display/BrightnessCurvePolicy.java b/services/core/java/com/android/server/display/BrightnessCurvePolicy.java
+new file mode 100644
+--- /dev/null
++++ b/services/core/java/com/android/server/display/BrightnessCurvePolicy.java
+@@ -0,0 +1,23 @@
++/*
++ * Copyright (C) 2026 YorokobiMaster
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.display;
++
++import java.io.PrintWriter;
++
++/** Optional session-local editor for the default physical mapper. Calls are serialized by the host. */
++public interface BrightnessCurvePolicy {
++    record Environment(String uniqueDisplayId, float minNits, float maxNits) {}
++    record Curve(float[] lux, float[] nits) {}
++
++    void commit(float lux, float preWhiteBalanceNits);
++    /** Fit the effective baseline; null selects the baseline and enables application corrections. */
++    Curve fit(float[] lux, float[] baselineNits);
++    void setInteractive(boolean interactive, long elapsedRealtimeMs);
++    /** True if the cached curve needs rebuilding before evaluating this accepted lux. */
++    boolean onAcceptedLux(float lux);
++    void setSuspended(boolean suspended);
++    void clear();
++    void dump(PrintWriter pw);
++}
+diff --git a/services/core/java/com/android/server/display/BrightnessMappingStrategy.java b/services/core/java/com/android/server/display/BrightnessMappingStrategy.java
+--- a/services/core/java/com/android/server/display/BrightnessMappingStrategy.java
++++ b/services/core/java/com/android/server/display/BrightnessMappingStrategy.java
+@@ -833,6 +833,10 @@
+         // A spline mapping from the current ambient light in lux to the desired display brightness
+         // in nits.
+         private Spline mBrightnessSpline;
++        private BrightnessCurvePolicy mCurvePolicy;
++        private boolean mHasPolicyPins;
++        // Native drags under RBC or another config can infer a different adjustment.
++        private float mExplicitCurveAdjustment;
+ 
+         // A spline mapping from nits to the corresponding brightness value, normalized to the range
+         // [0, 1.0].
+@@ -915,6 +919,55 @@
+             computeSpline();
+         }
+ 
++        void setCurvePolicy(BrightnessCurvePolicy policy) {
++            mCurvePolicy = policy;
++        }
++
++        boolean hasCurvePolicy() {
++            return mCurvePolicy != null;
++        }
++
++        boolean usesCurvePolicy() {
++            return mCurvePolicy != null && isDefaultConfig() && !mBrightnessRangeAdjustmentApplied;
++        }
++
++        // True from the operation requests one rebuild, never one per pin.
++        void updatePolicy(java.util.function.Predicate<BrightnessCurvePolicy> operation) {
++            if (mCurvePolicy == null) return;
++            try {
++                if (operation.test(mCurvePolicy)) computeSpline();
++            } catch (RuntimeException | LinkageError e) {
++                disableCurvePolicy(e);
++                computeSpline();
++            }
++        }
++
++        private void disableCurvePolicy(Throwable e) {
++            Slog.e(TAG, "Disabling brightness curve policy", e);
++            mCurvePolicy = null;
++            mHasPolicyPins = false;
++        }
++
++        void commitCurvePoint(float lux, float brightness) {
++            updatePolicy(policy -> {
++                float nits = convertToNits(brightness);
++                if (mDisplayWhiteBalanceController != null) {
++                    // The forward transform is linear in nits, including its identity fallback.
++                    float gain = mDisplayWhiteBalanceController.calculateAdjustedBrightnessNits(1f);
++                    if (Float.isFinite(gain) && gain > 0f) nits /= gain;
++                }
++                policy.commit(lux, nits);
++                return true;
++            });
++        }
++
++        void clearCurvePoints() {
++            updatePolicy(policy -> {
++                policy.clear();
++                return mHasPolicyPins;
++            });
++        }
++
+         @Override
+         public long getShortTermModelTimeout() {
+             if (mConfig.getShortTermModelTimeoutMillis() >= 0) {
+@@ -935,6 +988,9 @@
+             if (mLoggingEnabled) {
+                 PLOG.start("brightness configuration");
+             }
++            clearCurvePoints();
++            if (hasCurvePolicy() && !mBrightnessRangeAdjustmentApplied
++                    && config.equals(mDefaultConfig)) clearUserDataPoints();
+             mConfig = config;
+             computeSpline();
+             return true;
+@@ -958,7 +1014,7 @@
+             float brightness = mAdjustedNitsToBrightnessSpline.interpolate(nits);
+             // Correct the brightness according to the current application and its category, but
+             // only if no user data point is set (as this will override the user setting).
+-            if (mUserLux == -1) {
++            if (!hasUserDataPoints()) {
+                 brightness = correctBrightness(brightness, packageName, category);
+             } else if (mLoggingEnabled) {
+                 Slog.d(TAG, "user point set, correction not applied");
+@@ -974,6 +1030,7 @@
+         @Override
+         public boolean setAutoBrightnessAdjustment(float adjustment) {
+             adjustment = MathUtils.constrain(adjustment, -1, 1);
++            if (hasCurvePolicy()) mExplicitCurveAdjustment = adjustment;
+             if (adjustment == mAutoBrightnessAdjustment) {
+                 return false;
+             }
+@@ -1026,7 +1083,7 @@
+             mAutoBrightnessAdjustment = adjustment;
+             mUserLux = lux;
+             mUserBrightness = brightness;
+-            computeSpline();
++            computeSpline(false /* usePolicy */);
+ 
+             if (mPreviousBrightnessSplines.size() == NO_OF_PREVIOUS_CONFIGS_TO_LOG) {
+                 mPreviousBrightnessSplines.remove(0);
+@@ -1053,7 +1110,7 @@
+ 
+         @Override
+         public boolean hasUserDataPoints() {
+-            return mUserLux != INVALID_LUX;
++            return usesCurvePolicy() ? mHasPolicyPins : mUserLux != INVALID_LUX;
+         }
+ 
+         @Override
+@@ -1081,6 +1138,10 @@
+         @Override
+         public void dump(PrintWriter pw, float hbmTransition) {
+             pw.println("PhysicalMappingStrategy");
++            updatePolicy(policy -> {
++                policy.dump(pw);
++                return false;
++            });
+             pw.println("  mConfig=" + mConfig);
+             pw.println("  mBrightnessSpline=" + mBrightnessSpline);
+             pw.println("  mNitsToBrightnessSpline=" + mNitsToBrightnessSpline);
+@@ -1247,6 +1308,11 @@
+         }
+ 
+         private void computeSpline() {
++            computeSpline(usesCurvePolicy());
++        }
++
++        private void computeSpline(boolean usePolicy) {
++            if (usePolicy) mAutoBrightnessAdjustment = mExplicitCurveAdjustment;
+             Pair<float[], float[]> defaultCurve = mConfig.getCurve();
+             float[] defaultLux = defaultCurve.first;
+             float[] defaultNits = defaultCurve.second;
+@@ -1262,6 +1328,25 @@
+             for (int i = 0; i < nits.length; i++) {
+                 nits[i] = mBrightnessToAdjustedNitsSpline.interpolate(brightness[i]);
+             }
++            mHasPolicyPins = false;
++            if (usePolicy) {
++                try {
++                    BrightnessCurvePolicy.Curve edited = mCurvePolicy.fit(lux, nits);
++                    if (edited != null) {
++                        float[] x = edited.lux(), y = edited.nits();
++                        if (!isValidMapping(x, y) || x.length < 2
++                                || !Float.isFinite(x[x.length - 1])
++                                || !Float.isFinite(y[y.length - 1])) {
++                            throw new IllegalArgumentException("Invalid physical curve");
++                        }
++                        mBrightnessSpline = Spline.createSpline(x, y);
++                        mHasPolicyPins = true;
++                        return;
++                    }
++                } catch (RuntimeException | LinkageError e) {
++                    disableCurvePolicy(e);
++                }
++            }
+             mBrightnessSpline = Spline.createSpline(lux, nits);
+         }
+ 
+diff --git a/services/core/java/com/android/server/display/DeviceBrightnessPolicy.java b/services/core/java/com/android/server/display/DeviceBrightnessPolicy.java
+new file mode 100644
+--- /dev/null
++++ b/services/core/java/com/android/server/display/DeviceBrightnessPolicy.java
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.display;
++
++import java.io.PrintWriter;
++
++/** Device thermal/content inputs; never writes display brightness itself.
++ *
++ * Implementations have a public (Context, Handler, Runnable onChanged) constructor. All methods
++ * run on the display handler; blocking input work belongs on an implementation-owned worker.
++ * The constructor must not subscribe. onChanged requests a DPC evaluation on the display handler.
++ */
++public interface DeviceBrightnessPolicy {
++    /** Visible playback is a request; the display HAL independently confirms activation. */
++    default void setDolbyVisionPlayback(boolean playing) {}
++    default boolean isDolbyVisionActive() { return false; }
++
++    void update(boolean interactive, boolean automatic, float ambientLux,
++            boolean hdrLayerPresent);
++    Limits getLimits();
++    void stop();
++    void dump(PrintWriter writer);
++
++    /** Thermal/SDR limits are nits; the HDR limit is framework brightness. Infinity is
++     * explicitly unbounded and NaN is unavailable. HBM authorization remains owned by
++     * HighBrightnessModeController. */
++    record Limits(float thermalMaxNits, float sdrMaxNits, float hdrMaxBrightness) {
++        public static final Limits UNAVAILABLE =
++                new Limits(Float.NaN, Float.NaN, Float.NaN);
++    }
++}
+diff --git a/services/core/java/com/android/server/display/DeviceBrightnessRampPolicy.java b/services/core/java/com/android/server/display/DeviceBrightnessRampPolicy.java
+new file mode 100644
+--- /dev/null
++++ b/services/core/java/com/android/server/display/DeviceBrightnessRampPolicy.java
+@@ -0,0 +1,27 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.display;
++
++/**
++ * Optional device-specific rate policy for an ordinary automatic-brightness ramp.
++ *
++ * <p>Implementations are constructed by {@link DisplayPowerController} with
++ * {@code (Context, DisplayDeviceConfig)}. A non-finite or non-positive rate declines the current
++ * transition/frame and leaves the generic {@link RampAnimator} behavior in effect.</p>
++ */
++public interface DeviceBrightnessRampPolicy {
++    /**
++     * Returns a linear-brightness-per-second rate for the requested channel, or {@link Float#NaN}
++     * to decline the transition/frame. This is called every animation frame and intentionally
++     * returns a primitive to avoid allocation in the frame loop.
++     *
++     * @param propertyName the animated brightness channel/property identity
++     * @param transitionStartLinearBrightness the linear brightness at transition start
++     * @param currentLinearBrightness the current linear brightness for this frame
++     * @param targetLinearBrightness the exact linear brightness target
++     */
++    float getRate(String propertyName, float transitionStartLinearBrightness,
++            float currentLinearBrightness, float targetLinearBrightness);
++}
+diff --git a/services/core/java/com/android/server/display/DisplayManagerService.java b/services/core/java/com/android/server/display/DisplayManagerService.java
+--- a/services/core/java/com/android/server/display/DisplayManagerService.java
++++ b/services/core/java/com/android/server/display/DisplayManagerService.java
+@@ -6485,6 +6485,14 @@ public final class DisplayManagerService extends SystemService {
+                     token, displayId, modeIds);
+         }
+ 
++        @EnforcePermission(RESTRICT_DISPLAY_MODES)
++        @Override // Binder call
++        public void requestMaxRefreshRate(IBinder token, int displayId, float maxRefreshRate) {
++            requestMaxRefreshRate_enforcePermission();
++            DisplayManagerService.this.mDisplayModeDirector.requestMaxRefreshRate(
++                    token, displayId, maxRefreshRate);
++        }
++
+         @Override // Binder call
+         public float getHighestHdrSdrRatio(int displayId) {
+             DisplayDeviceConfig ddc =
+diff --git a/services/core/java/com/android/server/display/DisplayPowerController.java b/services/core/java/com/android/server/display/DisplayPowerController.java
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -89,6 +89,7 @@
+ import com.android.server.LocalServices;
+ import com.android.server.LockGuard;
+ import com.android.server.am.BatteryStatsService;
++import com.android.server.display.BrightnessMappingStrategy.PhysicalMappingStrategy;
+ import com.android.server.display.RampAnimator.DualRampAnimator;
+ import com.android.server.display.brightness.BrightnessEvent;
+ import com.android.server.display.brightness.BrightnessReason;
+@@ -391,6 +392,9 @@
+     private final BrightnessRangeController mBrightnessRangeController;
+ 
+     private final BrightnessClamperController mBrightnessClamperController;
++    private DeviceBrightnessPolicy mDeviceBrightnessPolicy;
++    private boolean mDeviceBrightnessPolicyConfigured;
++    private DeviceBrightnessRampPolicy mDeviceBrightnessRampPolicy;
+ 
+     private final Runnable mOnBrightnessChangeRunnable;
+ 
+@@ -668,12 +672,17 @@
+             return;
+         }
+ 
++        float[] adjustedNits = getRbcAdjustedNits();
++        mIsRbcActive = mCdsi.isReduceBrightColorsActivated();
++        mAutomaticBrightnessController.recalculateSplines(mIsRbcActive, adjustedNits);
++    }
++
++    private float[] getRbcAdjustedNits() {
+         float[] adjustedNits = new float[mNitsRange.length];
+         for (int i = 0; i < mNitsRange.length; i++) {
+             adjustedNits[i] = mCdsi.getReduceBrightColorsAdjustedBrightnessNits(mNitsRange[i]);
+         }
+-        mIsRbcActive = mCdsi.isReduceBrightColorsActivated();
+-        mAutomaticBrightnessController.recalculateSplines(mIsRbcActive, adjustedNits);
++        return adjustedNits;
+     }
+ 
+     /**
+@@ -932,10 +941,6 @@
+             Message msg = mHandler.obtainMessage(MSG_STOP);
+             mHandler.sendMessageAtTime(msg, mClock.uptimeMillis());
+ 
+-            if (mAutomaticBrightnessController != null) {
+-                mAutomaticBrightnessController.stop();
+-            }
+-
+             mDisplayBrightnessController.stop();
+         }
+     }
+@@ -979,6 +984,33 @@
+     }
+ 
+     private void initialize(int displayState) {
++        if (mDisplayId == Display.DEFAULT_DISPLAY && mIsDisplayInternal) {
++            String name = mContext.getString(R.string.config_deviceBrightnessPolicy);
++            mDeviceBrightnessPolicyConfigured = !name.isEmpty();
++            if (mDeviceBrightnessPolicyConfigured) {
++                try {
++                    mDeviceBrightnessPolicy = (DeviceBrightnessPolicy) mContext.getClassLoader()
++                            .loadClass(name).getConstructor(Context.class, Handler.class,
++                                    Runnable.class)
++                            .newInstance(mContext, mHandler, (Runnable) this::sendUpdatePowerState);
++                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
++                    Slog.e(mTag, "Unable to load device brightness policy; HBM disabled", e);
++                }
++            }
++        }
++        if (mDisplayId == Display.DEFAULT_DISPLAY && mIsDisplayInternal) {
++            String name = mContext.getString(R.string.config_deviceBrightnessRampPolicy);
++            if (!name.isEmpty()) {
++                try {
++                    mDeviceBrightnessRampPolicy = (DeviceBrightnessRampPolicy) mContext
++                            .getClassLoader().loadClass(name)
++                            .getConstructor(Context.class, DisplayDeviceConfig.class)
++                            .newInstance(mContext, mDisplayDeviceConfig);
++                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
++                    Slog.e(mTag, "Unable to load device brightness ramp policy", e);
++                }
++            }
++        }
+         mPowerState = mInjector.getDisplayPowerState(mBlanker,
+                 mColorFadeEnabled ? new ColorFade(mDisplayId) : null, mDisplayId, displayState);
+ 
+@@ -1044,6 +1076,9 @@
+ 
+         if (!mUseSoftwareAutoBrightnessConfig || (Flags.changeDefaultDisplayLidClosed()
+                 && !mIsDisplayInternal)) {
++            if (mAutomaticBrightnessController != null) {
++                mAutomaticBrightnessController.stop();
++            }
+             mAutomaticBrightnessController = null;
+             mDisplayBrightnessController.resetAutoBrightness();
+             return;
+@@ -1054,9 +1089,36 @@
+         BrightnessMappingStrategy defaultModeBrightnessMapper =
+                 mInjector.getDefaultModeBrightnessMapper(context, mDisplayDeviceConfig,
+                         mDisplayWhiteBalanceController);
++        if (defaultModeBrightnessMapper == null && mAutomaticBrightnessController != null
++                && mAutomaticBrightnessController.hasCurvePolicy()) {
++            mDisplayBrightnessController.resetAutoBrightness();
++            mAutomaticBrightnessController = null;
++        }
+         brightnessMappers.append(AUTO_BRIGHTNESS_MODE_DEFAULT,
+                 defaultModeBrightnessMapper);
+ 
++        if (mDisplayId == Display.DEFAULT_DISPLAY && mIsDisplayInternal
++                && defaultModeBrightnessMapper instanceof PhysicalMappingStrategy pm) {
++            String name = context.getString(R.string.config_brightnessCurvePolicy);
++            if (!name.isEmpty()) {
++                try {
++                    float[] nits = mDisplayDeviceConfig.getNits();
++                    pm.setCurvePolicy(context.getClassLoader().loadClass(name)
++                            .asSubclass(BrightnessCurvePolicy.class)
++                            .getConstructor(BrightnessCurvePolicy.Environment.class)
++                            .newInstance(new BrightnessCurvePolicy.Environment(mUniqueDisplayId,
++                                    nits[0], nits[nits.length - 1])));
++                    // Replacing an ABC for a new preset need not generate another RBC callback.
++                    if (mCdsi != null && mCdsi.isReduceBrightColorsActivated()) {
++                        pm.recalculateSplines(true, getRbcAdjustedNits());
++                    }
++                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
++                    pm.setCurvePolicy(null);
++                    Slog.e(mTag, "Unable to load brightness curve policy " + name, e);
++                }
++            }
++        }
++
+         final boolean isIdleScreenBrightnessEnabled = context.getResources().getBoolean(
+                 R.bool.config_enableIdleScreenBrightnessMode);
+         if (isIdleScreenBrightnessEnabled) {
+@@ -1098,6 +1160,7 @@
+         if (mAutomaticBrightnessController != null) {
+             userLux = mAutomaticBrightnessController.getUserLux();
+             userNits = mAutomaticBrightnessController.getUserNits();
++            mAutomaticBrightnessController.stop();
+         }
+ 
+         if (defaultModeBrightnessMapper != null) {
+@@ -1160,6 +1223,29 @@
+                     screenBrightnessThresholdsIdle, mContext, mBrightnessRangeController,
+                     mBrightnessClamperController, mDisplayDeviceConfig.getAmbientHorizonShort(),
+                     mDisplayDeviceConfig.getAmbientHorizonLong(), userLux, userNits, mFlags);
++            if (mDisplayId == Display.DEFAULT_DISPLAY && mIsDisplayInternal) {
++                String name = context.getString(R.string.config_ambientLightPolicy);
++                if (!name.isEmpty()) {
++                    HighBrightnessModeData hbm = mDisplayDeviceConfig.getHighBrightnessModeData();
++                    AmbientLightPolicy.Environment environment = new AmbientLightPolicy.Environment(
++                            mUniqueDisplayId, true, true, lightSensorWarmUpTimeConfig,
++                            lightSensorRate, mDisplayDeviceConfig.getAmbientHorizonShort(),
++                            mDisplayDeviceConfig.getAmbientHorizonLong(), brighteningLightDebounce,
++                            darkeningLightDebounce, hbm == null ? Float.NaN : hbm.minimumLux,
++                            ambientBrightnessThresholds::getBrighteningThreshold,
++                            ambientBrightnessThresholds::getDarkeningThreshold);
++                    try {
++                        AmbientLightPolicy policy = context.getClassLoader().loadClass(name)
++                                .asSubclass(AmbientLightPolicy.class)
++                                .getConstructor(Context.class, Handler.class,
++                                        AmbientLightPolicy.Environment.class)
++                                .newInstance(context, handler, environment);
++                        mAutomaticBrightnessController.setAmbientLightPolicy(policy);
++                    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
++                        Slog.e(mTag, "Unable to load ambient light policy " + name, e);
++                    }
++                }
++            }
+             mDisplayBrightnessController.setUpAutoBrightness(
+                     mAutomaticBrightnessController, mSensorManager, mDisplayDeviceConfig, mHandler,
+                     defaultModeBrightnessMapper, mIsEnabled, mLeadDisplayId);
+@@ -1167,9 +1253,65 @@
+                     new RingBuffer<>(BrightnessEvent.class, RINGBUFFER_MAX);
+         } else {
+             mUseSoftwareAutoBrightnessConfig = false;
++            mAutomaticBrightnessController = null;
++            mDisplayBrightnessController.resetAutoBrightness();
+         }
+     }
+ 
++    private void updateDeviceBrightnessCaps(int state, float ambientLux) {
++        if (!mDeviceBrightnessPolicyConfigured) return;
++        DeviceBrightnessPolicy.Limits limits = DeviceBrightnessPolicy.Limits.UNAVAILABLE;
++        boolean dolbyVisionActive = false;
++        if (mDeviceBrightnessPolicy != null) {
++            try {
++                mDeviceBrightnessPolicy.setDolbyVisionPlayback(state == Display.STATE_ON
++                        && mBrightnessClamperController.isDolbyVisionLayerPresent());
++                mDeviceBrightnessPolicy.update(state == Display.STATE_ON,
++                        mAutomaticBrightnessStrategy.isAutoBrightnessEnabled(), ambientLux,
++                        mBrightnessClamperController.isHdrLayerPresent());
++                limits = mDeviceBrightnessPolicy.getLimits();
++                dolbyVisionActive = mDeviceBrightnessPolicy.isDolbyVisionActive();
++            } catch (RuntimeException e) {
++                Slog.e(mTag, "Device brightness policy failed; device caps unavailable", e);
++                stopDeviceBrightnessPolicy();
++            }
++        }
++        mBrightnessClamperController.setDolbyVisionActive(dolbyVisionActive);
++        float normal = mBrightnessRangeController.getNormalBrightnessMax();
++        float thermal = deviceCapFromNits(limits.thermalMaxNits(), PowerManager.BRIGHTNESS_MAX);
++        float sdr = deviceCapFromNits(limits.sdrMaxNits(), PowerManager.BRIGHTNESS_MAX);
++        float hdr = deviceCapFromBrightness(limits.hdrMaxBrightness(), normal);
++        mBrightnessClamperController.setDeviceBrightnessCaps(thermal, sdr, hdr);
++    }
++
++    private void stopDeviceBrightnessPolicy() {
++        DeviceBrightnessPolicy policy = mDeviceBrightnessPolicy;
++        mDeviceBrightnessPolicy = null;
++        if (policy == null) return;
++        try {
++            policy.stop();
++        } catch (RuntimeException e) {
++            Slog.e(mTag, "Device brightness policy cleanup failed", e);
++        }
++    }
++
++    private float deviceCapFromNits(float nits, float normal) {
++        return deviceCapFromNits(nits, normal, mDisplayDeviceConfig);
++    }
++
++    @VisibleForTesting
++    static float deviceCapFromNits(float nits, float normal, DisplayDeviceConfig config) {
++        if (nits == Float.POSITIVE_INFINITY) return PowerManager.BRIGHTNESS_MAX;
++        if (!Float.isFinite(nits) || nits < 0) return normal;
++        float cap = config.getBrightnessFromBacklight(config.getBacklightFromNits(nits));
++        return BrightnessUtils.isValidBrightnessValue(cap) ? cap : normal;
++    }
++
++    private float deviceCapFromBrightness(float brightness, float fallback) {
++        if (brightness == Float.POSITIVE_INFINITY) return PowerManager.BRIGHTNESS_MAX;
++        return BrightnessUtils.isValidBrightnessValue(brightness) ? brightness : fallback;
++    }
++
+     private void loadBrightnessRampRates() {
+         mBrightnessRampRateFastDecrease = mDisplayDeviceConfig.getBrightnessRampFastDecrease();
+         mBrightnessRampRateFastIncrease = mDisplayDeviceConfig.getBrightnessRampFastIncrease();
+@@ -1279,10 +1421,14 @@
+ 
+     /** Clean up all resources that are accessed via the {@link #mHandler} thread. */
+     private void cleanupHandlerThreadAfterStop() {
++        if (mAutomaticBrightnessController != null) {
++            mAutomaticBrightnessController.stop();
++        }
+         clearDisplayBrightnessFollowers();
+         mDisplayPowerProximityStateController.cleanup();
+         mBrightnessRangeController.stop();
+         mBrightnessClamperController.stop();
++        stopDeviceBrightnessPolicy();
+         mDisplayBrightnessReporter.stop();
+         mHandler.removeCallbacksAndMessages(null);
+ 
+@@ -1448,6 +1594,7 @@
+         // Note throttling effectively changes the allowed brightness range, so, similarly to HBM,
+         // we broadcast this change through setting.
+         final float unthrottledBrightnessState = rawBrightnessState;
++        updateDeviceBrightnessCaps(state, ambientLux);
+         DisplayBrightnessState clampedState = mBrightnessClamperController.clamp(
+                 displayBrightnessState, mPowerRequest,
+                 brightnessState, slowChange, /* displayState= */ state);
+@@ -1480,6 +1627,13 @@
+         mBrightnessRangeController.onBrightnessChanged(brightnessState, unthrottledBrightnessState,
+                 clampedState);
+ 
++        if (mAutomaticBrightnessController != null) {
++            mAutomaticBrightnessController.setCurveInteractive(brightnessState > 0
++                    && state == Display.STATE_ON
++                    && (mPowerRequest.policy == DisplayPowerRequest.POLICY_DIM
++                            || mPowerRequest.policy == DisplayPowerRequest.POLICY_BRIGHT));
++        }
++
+         // Initial HDR value to be replaced with calculated HDR value if one exists.
+         float hdrBrightness = brightnessState;
+ 
+@@ -1555,6 +1709,14 @@
+                 mBrightnessReasonTemp.addModifier(BrightnessReason.MODIFIER_HDR);
+             }
+ 
++            if (mDeviceBrightnessPolicyConfigured) {
++                // Legacy HBM HDR is calculated after native modifiers; do not let it escape
++                // the device or native thermal maximum. This does not alter FOD vendor extCmd.
++                animateValue = Math.min(animateValue, Math.min(clampedState.getMaxBrightness(),
++                        mBrightnessClamperController.getDeviceHdrBrightnessCap()));
++                hdrBrightness = animateValue;
++            }
++
+             // if doze or suspend state is requested, we want to finish brightnes animation fast
+             // to allow state animation to start
+             if (mPowerRequest.policy == POLICY_DOZE
+@@ -1605,7 +1767,17 @@
+                     } else {
+                         rampSpeed = mBrightnessRampRateFastDecrease;
+                     }
+-                    animateScreenBrightness(animateValue, sdrAnimateValue, rampSpeed);
++                    final boolean armDeviceRampPolicy = mDeviceBrightnessRampPolicy != null
++                            && mDisplayId == Display.DEFAULT_DISPLAY
++                            && mIsDisplayInternal
++                            && mBrightnessReasonTemp.getReason()
++                            == BrightnessReason.REASON_AUTOMATIC
++                            && mBrightnessReasonTemp.getModifier() == 0
++                            && slowChange
++                            && !isHdrOnlyChange;
++                    animateScreenBrightness(animateValue, sdrAnimateValue, rampSpeed,
++                            /* ignoreAnimationLimits = */false,
++                            armDeviceRampPolicy ? mDeviceBrightnessRampPolicy : null);
+                 }
+             }
+ 
+@@ -2191,14 +2363,23 @@
+ 
+     private void animateScreenBrightness(float target, float sdrTarget, float rate,
+             boolean ignoreAnimationLimits) {
++        animateScreenBrightness(target, sdrTarget, rate, ignoreAnimationLimits, null);
++    }
++
++    private void animateScreenBrightness(float target, float sdrTarget, float rate,
++            boolean ignoreAnimationLimits, @Nullable DeviceBrightnessRampPolicy rampPolicy) {
+         if (DEBUG) {
+             Slog.d(mTag, "Animating brightness: target=" + target + ", sdrTarget=" + sdrTarget
+                     + ", rate=" + rate);
+         }
+         float luxDelta = mAutomaticBrightnessController == null ? INVALID_LUX
+                 : mAutomaticBrightnessController.getLuxDelta();
+-        if (mScreenBrightnessRampAnimator.animateTo(target, sdrTarget, rate,
+-                ignoreAnimationLimits, luxDelta)) {
++        boolean changed = rampPolicy == null
++                ? mScreenBrightnessRampAnimator.animateTo(target, sdrTarget, rate,
++                        ignoreAnimationLimits, luxDelta)
++                : mScreenBrightnessRampAnimator.animateTo(target, sdrTarget, rate,
++                        ignoreAnimationLimits, luxDelta, rampPolicy);
++        if (changed) {
+             Trace.traceCounter(Trace.TRACE_TAG_POWER, "TargetScreenBrightness", (int) target);
+ 
+             String propertyKey = "debug.tracing.screen_brightness";
+@@ -2663,6 +2844,7 @@
+         if (mBrightnessClamperController != null) {
+             mBrightnessClamperController.dump(ipw);
+         }
++        if (mDeviceBrightnessPolicy != null) mDeviceBrightnessPolicy.dump(ipw);
+ 
+         pw.println();
+         if (mBrightnessRangeController != null) {
+diff --git a/services/core/java/com/android/server/display/HighBrightnessModeController.java b/services/core/java/com/android/server/display/HighBrightnessModeController.java
+--- a/services/core/java/com/android/server/display/HighBrightnessModeController.java
++++ b/services/core/java/com/android/server/display/HighBrightnessModeController.java
+@@ -500,7 +500,7 @@
+         // brightness change doesn't happen before then.
+         long nextTimeout = -1;
+         final ArrayDeque<HbmEvent> hbmEvents = mHighBrightnessModeMetadata.getHbmEventQueue();
+-        if (mBrightness > mHbmData.transitionPoint) {
++        if (mBrightness > mHbmData.transitionPoint && mHbmData.timeMaxMillis > 0) {
+             // if we're in high-lux now, timeout when we run out of allowed time.
+             nextTimeout = currentTime + remainingTime;
+         } else if (!mIsTimeAvailable && hbmEvents.size() > 0) {
+diff --git a/services/core/java/com/android/server/display/RampAnimator.java b/services/core/java/com/android/server/display/RampAnimator.java
+--- a/services/core/java/com/android/server/display/RampAnimator.java
++++ b/services/core/java/com/android/server/display/RampAnimator.java
+@@ -49,6 +49,10 @@
+     // target in linear space
+     private float mTargetLinearValue;
+     private float mRate;
++    @Nullable
++    private DeviceBrightnessRampPolicy mDeviceBrightnessRampPolicy;
++    private float mTransitionStartLinearValue;
++    private float mAnimatedLinearValue;
+     private float mAnimationIncreaseMaxTimeSecs;
+     private float mAnimationDecreaseMaxTimeSecs;
+ 
+@@ -117,6 +121,11 @@
+      */
+     boolean setAnimationTarget(float targetLinear, float rate, boolean ignoreAnimationLimits,
+             float luxDelta) {
++        return setAnimationTarget(targetLinear, rate, ignoreAnimationLimits, luxDelta, null);
++    }
++
++    boolean setAnimationTarget(float targetLinear, float rate, boolean ignoreAnimationLimits,
++            float luxDelta, @Nullable DeviceBrightnessRampPolicy deviceBrightnessRampPolicy) {
+         float maxIncreaseTimeSecs = 0;
+         float maxDecreaseTimeSecs = 0;
+         if (!ignoreAnimationLimits) {
+@@ -131,12 +140,20 @@
+                 maxDecreaseTimeSecs = mAnimationDecreaseMaxTimeSecs;
+             }
+         }
+-        return setAnimationTarget(targetLinear, rate, maxIncreaseTimeSecs, maxDecreaseTimeSecs);
++        return setAnimationTarget(targetLinear, rate, maxIncreaseTimeSecs, maxDecreaseTimeSecs,
++                deviceBrightnessRampPolicy);
+     }
+ 
+     private boolean setAnimationTarget(float targetLinear, float rate,
+-            float maxIncreaseTimeSecs, float maxDecreaseTimeSecs) {
+-        mCurrentRampGamma = targetLinear > BrightnessUtils.convertGammaToLinear(mCurrentValue)
++            float maxIncreaseTimeSecs, float maxDecreaseTimeSecs,
++            @Nullable DeviceBrightnessRampPolicy deviceBrightnessRampPolicy) {
++        final boolean rebaseDeviceRamp = mDeviceBrightnessRampPolicy != null
++                || deviceBrightnessRampPolicy != null;
++        // The property is in physical linear brightness. Preserve it when entering/leaving the
++        // device path, including when A17 selects a different ramp gamma after a reversal.
++        final float currentLinear = rebaseDeviceRamp && !mFirstTime
++                ? mProperty.get(mObject) : BrightnessUtils.convertGammaToLinear(mCurrentValue);
++        mCurrentRampGamma = targetLinear > currentLinear
+                 ? mBrighteningRampGamma : mDarkeningRampGamma;
+         final float target;
+         // Convert the target from the linear into the HLG space.
+@@ -147,9 +164,19 @@
+             mCurrentRampGamma = 1.0f;
+             target = BrightnessUtils.convertLinearToGamma(targetLinear);
+         }
++        final boolean changed = (mTargetHlgValue != target);
++        if (rebaseDeviceRamp && !mFirstTime) {
++            mCurrentValue = convertLinearToAnimationSpace(currentLinear);
++            mAnimatedValue = mCurrentValue;
++            mAnimatedLinearValue = currentLinear;
++        }
++        if (changed || deviceBrightnessRampPolicy == null) {
++            mDeviceBrightnessRampPolicy = null;
++        }
+ 
+         // Immediately jump to the target the first time.
+         if (mFirstTime || rate <= 0) {
++            mDeviceBrightnessRampPolicy = null;
+             if (mFirstTime || target != mCurrentValue) {
+                 mFirstTime = false;
+                 mRate = 0;
+@@ -186,10 +213,19 @@
+             mRate = rate;
+         }
+ 
+-        final boolean changed = (mTargetHlgValue != target);
+         mTargetHlgValue = target;
+         mTargetLinearValue = targetLinear;
+ 
++        if (changed && target != mCurrentValue && deviceBrightnessRampPolicy != null) {
++            mTransitionStartLinearValue = currentLinear;
++            final float initialRate = getDeviceRate(deviceBrightnessRampPolicy,
++                    currentLinear, currentLinear, targetLinear);
++            if (isValidDeviceRate(initialRate)) {
++                mDeviceBrightnessRampPolicy = deviceBrightnessRampPolicy;
++                mAnimatedLinearValue = currentLinear;
++            }
++        }
++
+         // Start animating.
+         if (!mAnimating && target != mCurrentValue) {
+             mAnimating = true;
+@@ -223,24 +259,54 @@
+         mProperty.setValue(mObject, linearVal);
+     }
+ 
++    private float convertLinearToAnimationSpace(float linearValue) {
++        return BrightnessUtils.convertLinearToGamma(
++                (float) Math.pow(linearValue, 1.0f / mCurrentRampGamma));
++    }
++
+     void performNextAnimationStep(long frameTimeNanos) {
+         final float timeDelta = (frameTimeNanos - mLastFrameTimeNanos) * 0.000000001f;
+         mLastFrameTimeNanos = frameTimeNanos;
+ 
+-        // Advance the animated value towards the target at the specified rate
+-        // and clamp to the target. This gives us the new current value but
+-        // we keep the animated value around to allow for fractional increments
+-        // towards the target.
+-        final float scale = ValueAnimator.getDurationScale();
+-        if (scale == 0) {
+-            // Animation off.
+-            mAnimatedValue = mTargetHlgValue;
+-        } else {
+-            final float amount = timeDelta * mRate / scale;
+-            if (mTargetHlgValue > mCurrentValue) {
+-                mAnimatedValue = Math.min(mAnimatedValue + amount, mTargetHlgValue);
++        boolean usedDeviceRate = false;
++        if (mDeviceBrightnessRampPolicy != null) {
++            final float currentLinear = mAnimatedLinearValue;
++            final float deviceRate = getDeviceRate(mDeviceBrightnessRampPolicy,
++                    mTransitionStartLinearValue, currentLinear, mTargetLinearValue);
++            if (isValidDeviceRate(deviceRate)) {
++                final float scale = ValueAnimator.getDurationScale();
++                if (scale == 0) {
++                    mAnimatedLinearValue = mTargetLinearValue;
++                } else {
++                    final float amount = timeDelta * deviceRate / scale;
++                    mAnimatedLinearValue = mTargetLinearValue > currentLinear
++                            ? Math.min(currentLinear + amount, mTargetLinearValue)
++                            : Math.max(currentLinear - amount, mTargetLinearValue);
++                }
++                mAnimatedValue = mAnimatedLinearValue == mTargetLinearValue
++                        ? mTargetHlgValue : convertLinearToAnimationSpace(mAnimatedLinearValue);
++                usedDeviceRate = true;
+             } else {
+-                mAnimatedValue = Math.max(mAnimatedValue - amount, mTargetHlgValue);
++                mDeviceBrightnessRampPolicy = null;
++            }
++        }
++
++        if (!usedDeviceRate) {
++            // Advance the animated value towards the target at the specified rate
++            // and clamp to the target. This gives us the new current value but
++            // we keep the animated value around to allow for fractional increments
++            // towards the target.
++            final float scale = ValueAnimator.getDurationScale();
++            if (scale == 0) {
++                // Animation off.
++                mAnimatedValue = mTargetHlgValue;
++            } else {
++                final float amount = timeDelta * mRate / scale;
++                if (mTargetHlgValue > mCurrentValue) {
++                    mAnimatedValue = Math.min(mAnimatedValue + amount, mTargetHlgValue);
++                } else {
++                    mAnimatedValue = Math.max(mAnimatedValue - amount, mTargetHlgValue);
++                }
+             }
+         }
+         final float oldCurrentValue = mCurrentValue;
+@@ -253,6 +319,19 @@
+         }
+     }
+ 
++    private float getDeviceRate(DeviceBrightnessRampPolicy policy, float startLinear,
++            float currentLinear, float targetLinear) {
++        try {
++            return policy.getRate(mProperty.getName(), startLinear, currentLinear, targetLinear);
++        } catch (RuntimeException e) {
++            return Float.NaN;
++        }
++    }
++
++    private static boolean isValidDeviceRate(float rate) {
++        return Float.isFinite(rate) && rate > 0.0f;
++    }
++
+     public interface Listener {
+         void onAnimationEnd();
+     }
+@@ -318,10 +397,17 @@
+          */
+         public boolean animateTo(float linearFirstTarget, float linearSecondTarget, float rate,
+                 boolean ignoreAnimationLimits, float luxDelta) {
++            return animateTo(linearFirstTarget, linearSecondTarget, rate, ignoreAnimationLimits,
++                    luxDelta, null);
++        }
++
++        public boolean animateTo(float linearFirstTarget, float linearSecondTarget, float rate,
++                boolean ignoreAnimationLimits, float luxDelta,
++                @Nullable DeviceBrightnessRampPolicy deviceBrightnessRampPolicy) {
+             boolean animationTargetChanged = mFirst.setAnimationTarget(linearFirstTarget, rate,
+-                    ignoreAnimationLimits, luxDelta);
++                    ignoreAnimationLimits, luxDelta, deviceBrightnessRampPolicy);
+             animationTargetChanged |= mSecond.setAnimationTarget(linearSecondTarget, rate,
+-                    ignoreAnimationLimits, luxDelta);
++                    ignoreAnimationLimits, luxDelta, deviceBrightnessRampPolicy);
+             boolean shouldBeAnimating = isAnimating();
+ 
+             if (shouldBeAnimating != mAwaitingCallback) {
+diff --git a/services/core/java/com/android/server/display/brightness/clamper/BrightnessClamperController.java b/services/core/java/com/android/server/display/brightness/clamper/BrightnessClamperController.java
+--- a/services/core/java/com/android/server/display/brightness/clamper/BrightnessClamperController.java
++++ b/services/core/java/com/android/server/display/brightness/clamper/BrightnessClamperController.java
+@@ -93,6 +93,52 @@
+             };
+ 
+     private volatile boolean mStarted = false;
++    private float mDeviceThermalCap = PowerManager.BRIGHTNESS_MAX;
++    private float mDeviceSdrCap = PowerManager.BRIGHTNESS_MAX;
++    private float mDeviceHdrCap = PowerManager.BRIGHTNESS_MAX;
++    private boolean mDeviceCapChanged;
++    private boolean mDeviceCapsConfigured;
++
++    /** Device limits participate in the native range, after all native modifiers. */
++    public void setDeviceBrightnessCaps(float thermalCap, float sdrCap, float hdrCap) {
++        mDeviceCapsConfigured = true;
++        if (mDeviceThermalCap == thermalCap && mDeviceSdrCap == sdrCap
++                && mDeviceHdrCap == hdrCap) return;
++        mDeviceCapChanged = thermalCap < mDeviceThermalCap || sdrCap < mDeviceSdrCap
++                || hdrCap < mDeviceHdrCap;
++        mDeviceThermalCap = thermalCap;
++        mDeviceSdrCap = sdrCap;
++        mDeviceHdrCap = hdrCap;
++        recalculateModifiersState();
++    }
++
++    /** Also used by DPC's legacy HBM HDR path, which runs after clamp(). */
++    public float getDeviceHdrBrightnessCap() {
++        return Math.min(mDeviceThermalCap, mDeviceHdrCap);
++    }
++
++    public boolean isDolbyVisionLayerPresent() {
++        return mModifiersAggregatedState.mDolbyVisionLayerPresent;
++    }
++
++    public void setDolbyVisionActive(boolean active) {
++        for (BrightnessStateModifier modifier : mModifiers) {
++            if (modifier instanceof HdrBrightnessModifier hdrModifier) {
++                hdrModifier.setDolbyVisionActive(active);
++                return;
++            }
++        }
++    }
++
++    /** Raw SurfaceFlinger HDR-layer presence, independent of whether HDR boost is enabled. */
++    public boolean isHdrLayerPresent() {
++        for (BrightnessStateModifier modifier : mModifiers) {
++            if (modifier instanceof HdrBrightnessModifier hdrModifier) {
++                return hdrModifier.isHdrLayerPresent();
++            }
++        }
++        return false;
++    }
+ 
+     public BrightnessClamperController(Handler handler,
+             ClamperChangeListener clamperChangeListener, DisplayDeviceData data, Context context,
+@@ -183,6 +229,26 @@
+             mModifiers.get(i).apply(request, builder);
+         }
+ 
++        float deviceMax = Math.min(mDeviceThermalCap, mDeviceSdrCap);
++        if (deviceMax < builder.getMaxBrightness()) {
++            builder.setMaxBrightness(deviceMax);
++            builder.setMinBrightness(Math.min(builder.getMinBrightness(), deviceMax));
++            builder.setBrightnessMaxReason(mDeviceThermalCap < mDeviceSdrCap
++                    ? BrightnessInfo.BRIGHTNESS_MAX_REASON_THERMAL
++                    : BrightnessInfo.BRIGHTNESS_MAX_REASON_NONE);
++        }
++        if (builder.getBrightness() > deviceMax) {
++            builder.getBrightnessReason().addModifier(
++                    com.android.server.display.brightness.BrightnessReason.MODIFIER_THROTTLED);
++        }
++        builder.setBrightness(Math.min(builder.getBrightness(), deviceMax));
++        if (mDeviceCapsConfigured
++                && builder.getHdrBrightness() != DisplayBrightnessState.BRIGHTNESS_NOT_SET) {
++            builder.setHdrBrightness(Math.min(builder.getHdrBrightness(),
++                    Math.min(builder.getMaxBrightness(), getDeviceHdrBrightnessCap())));
++        }
++        if (mDeviceCapChanged) builder.setIsSlowChange(false);
++        mDeviceCapChanged = false;
+         return builder.build();
+     }
+ 
+@@ -199,6 +265,8 @@
+     public void dump(PrintWriter writer) {
+         writer.println("BrightnessClamperController:");
+         IndentingPrintWriter ipw = new IndentingPrintWriter(writer, "    ");
++        ipw.println("deviceCaps: thermal=" + mDeviceThermalCap + " sdr=" + mDeviceSdrCap
++                + " hdr=" + mDeviceHdrCap + " configured=" + mDeviceCapsConfigured);
+         mLightSensorController.dump(ipw);
+         mModifiers.forEach(modifier -> modifier.dump(ipw));
+     }
+@@ -237,6 +305,17 @@
+     private void recalculateModifiersState() {
+         ModifiersAggregatedState newAggregatedState = new ModifiersAggregatedState();
+         mStatefulModifiers.forEach((modifier) -> modifier.applyStateChange(newAggregatedState));
++        float deviceMax = Math.min(mDeviceThermalCap, mDeviceSdrCap);
++        if (deviceMax < newAggregatedState.mMaxBrightness) {
++            newAggregatedState.mMaxBrightness = deviceMax;
++            newAggregatedState.mMinBrightness = Math.min(
++                    newAggregatedState.mMinBrightness, deviceMax);
++            newAggregatedState.mMaxBrightnessReason = mDeviceThermalCap < mDeviceSdrCap
++                    ? BrightnessInfo.BRIGHTNESS_MAX_REASON_THERMAL
++                    : BrightnessInfo.BRIGHTNESS_MAX_REASON_NONE;
++        }
++        newAggregatedState.mMaxHdrBrightness = Math.min(
++                newAggregatedState.mMaxHdrBrightness, getDeviceHdrBrightnessCap());
+ 
+         if (needToNotifyExternalListener(mModifiersAggregatedState, newAggregatedState)) {
+             mClamperChangeListenerExternal.onChanged();
+@@ -246,7 +325,8 @@
+ 
+     private boolean needToNotifyExternalListener(ModifiersAggregatedState state1,
+             ModifiersAggregatedState state2) {
+-        return !BrightnessSynchronizer.floatEquals(state1.mMaxDesiredHdrRatio,
++        return state1.mDolbyVisionLayerPresent != state2.mDolbyVisionLayerPresent
++                || !BrightnessSynchronizer.floatEquals(state1.mMaxDesiredHdrRatio,
+                 state2.mMaxDesiredHdrRatio)
+                 || !BrightnessSynchronizer.floatEquals(state1.mMaxHdrBrightness,
+                 state2.mMaxHdrBrightness)
+@@ -536,6 +616,7 @@
+      * adjustment is needed
+      */
+     public static class ModifiersAggregatedState {
++        boolean mDolbyVisionLayerPresent;
+         float mMaxDesiredHdrRatio = HdrBrightnessModifier.DEFAULT_MAX_HDR_SDR_RATIO;
+         float mMaxHdrBrightness = PowerManager.BRIGHTNESS_MAX;
+         @Nullable
+diff --git a/services/core/java/com/android/server/display/brightness/clamper/HdrBrightnessModifier.java b/services/core/java/com/android/server/display/brightness/clamper/HdrBrightnessModifier.java
+--- a/services/core/java/com/android/server/display/brightness/clamper/HdrBrightnessModifier.java
++++ b/services/core/java/com/android/server/display/brightness/clamper/HdrBrightnessModifier.java
+@@ -55,17 +55,19 @@
+ 
+     static final float DEFAULT_MAX_HDR_SDR_RATIO = 1.0f;
+     private static final float DEFAULT_HDR_LAYER_SIZE = -1.0f;
++    // HdrLayerInfoReporter: visible vendor DV output, including already-mapped SDR buffers.
++    private static final int FLAG_DOLBY_VISION = 1 << 16;
+ 
+     private final SurfaceControlHdrLayerInfoListener mHdrListener =
+             new SurfaceControlHdrLayerInfoListener() {
+                 @Override
+                 public void onHdrInfoChanged(IBinder displayToken, int numberOfHdrLayers, int maxW,
+                         int maxH, int flags, float maxDesiredHdrSdrRatio) {
+-                    boolean hdrLayerPresent = numberOfHdrLayers > 0;
+-                    mHandler.post(() -> HdrBrightnessModifier.this.onHdrInfoChanged(
+-                            hdrLayerPresent ? (float) (maxW * maxH) : DEFAULT_HDR_LAYER_SIZE,
+-                            hdrLayerPresent ? Math.max(maxDesiredHdrSdrRatio,
+-                                    DEFAULT_MAX_HDR_SDR_RATIO) : DEFAULT_MAX_HDR_SDR_RATIO));
++                    mHandler.post(() -> {
++                        if (displayToken != mRegisteredDisplayToken) return;
++                        HdrBrightnessModifier.this.onHdrInfoChanged(numberOfHdrLayers > 0,
++                                (float) maxW * maxH, flags, maxDesiredHdrSdrRatio);
++                    });
+                 }
+             };
+     private final PluginManager.PluginChangeListener<HdrBoostOverride> mHdrOverrideListener =
+@@ -94,6 +96,8 @@
+ 
+     private float mMaxDesiredHdrRatio = DEFAULT_MAX_HDR_SDR_RATIO;
+     private float mHdrLayerSize = DEFAULT_HDR_LAYER_SIZE;
++    private float mDolbyVisionLayerSize = DEFAULT_HDR_LAYER_SIZE;
++    private boolean mDolbyVisionActive;
+ 
+     private float mAmbientLux = INVALID_LUX;
+ 
+@@ -149,6 +153,10 @@
+         if (mMode == Mode.NO_HDR) {
+             return;
+         }
++        if (!isHdrLayerPresent() && (request.lowPowerMode
++                || request.policy != DisplayManagerInternal.DisplayPowerRequest.POLICY_BRIGHT)) {
++            return;
++        }
+         if (mMode == Mode.OVERRIDE_HDR && mHdrBoostOverride != null) {
+             float hdrBrightness = mDisplayDeviceConfig.getHdrBrightnessFromSdr(
+                     stateBuilder.getBrightness(), mHdrBoostOverride.sdrHdrRatio());
+@@ -161,7 +169,7 @@
+             mTransitionRate = CUSTOM_ANIMATION_RATE_NOT_SET;
+         } else if (isNbmOrHbmHdr()) {
+             float hdrBrightness = mDisplayDeviceConfig.getHdrBrightnessFromSdr(
+-                    stateBuilder.getBrightness(), mMaxDesiredHdrRatio, getRatioScaleFactor(),
++                    stateBuilder.getBrightness(), desiredHdrRatio(), getRatioScaleFactor(),
+                     mHdrBrightnessData.sdrToHdrRatioSpline);
+             float maxBrightness = getMaxBrightness(mMode, mMaxBrightness, mHdrBrightnessData);
+             hdrBrightness = Math.min(hdrBrightness, maxBrightness);
+@@ -181,6 +189,8 @@
+         pw.println("  mScreenSize=" + mScreenSize);
+         pw.println("  mMaxDesiredHdrRatio=" + mMaxDesiredHdrRatio);
+         pw.println("  mHdrLayerSize=" + mHdrLayerSize);
++        pw.println("  mDolbyVisionLayerSize=" + mDolbyVisionLayerSize);
++        pw.println("  mDolbyVisionActive=" + mDolbyVisionActive);
+         pw.println("  mAmbientLux=" + mAmbientLux);
+         pw.println("  mLowPowerMode=" + mLowPowerMode);
+         pw.println("  mMode=" + mMode);
+@@ -235,6 +245,7 @@
+     public void onDisplayChanged(BrightnessClamperController.DisplayDeviceData displayData) {
+         mDisplayDeviceConfig = displayData.mDisplayDeviceConfig;
+         mScreenSize = (float) displayData.mWidth * displayData.mHeight;
++        boolean wasPlaying = isDolbyVisionLayerPresent();
+         HdrBrightnessData data = mDisplayDeviceConfig.getHdrBrightnessData();
+         if (data == null) {
+             unregisterHdrListener();
+@@ -254,6 +265,7 @@
+         Mode newMode = recalculateMode(data, mHdrBoostOverride);
+         // mode changed, or mode was HDR  and HdrBrightnessData changed
+         boolean needToNotifyChange = mMode != newMode
++                || wasPlaying != isDolbyVisionLayerPresent()
+                 || (isNbmOrHbmHdr() && data != mHdrBrightnessData);
+         mMode = newMode;
+         mHdrBrightnessData = data;
+@@ -270,11 +282,12 @@
+     @Override
+     public void applyStateChange(
+             BrightnessClamperController.ModifiersAggregatedState aggregatedState) {
++        aggregatedState.mDolbyVisionLayerPresent = isDolbyVisionLayerPresent();
+         if (mMode == Mode.OVERRIDE_HDR && mHdrBoostOverride != null) {
+             aggregatedState.mMaxDesiredHdrRatio = mHdrBoostOverride.sdrHdrRatio();
+             aggregatedState.mMaxHdrBrightness = mHdrBoostOverride.maxHdrBrightness();
+         } else if (isNbmOrHbmHdr() && mHdrBrightnessData != null) {
+-            aggregatedState.mMaxDesiredHdrRatio = mMaxDesiredHdrRatio;
++            aggregatedState.mMaxDesiredHdrRatio = desiredHdrRatio();
+             aggregatedState.mSdrHdrRatioSpline = mHdrBrightnessData.sdrToHdrRatioSpline;
+             aggregatedState.mMaxHdrBrightness = getMaxBrightness(
+                     mMode, mMaxBrightness, mHdrBrightnessData);
+@@ -301,6 +314,31 @@
+         return mHdrBrightnessData != null && !mHdrBrightnessData.maxBrightnessLimits.isEmpty();
+     }
+ 
++    boolean isHdrLayerPresent() {
++        return mHdrLayerSize != DEFAULT_HDR_LAYER_SIZE;
++    }
++
++    private boolean isDolbyVisionLayerPresent() {
++        return mDolbyVisionLayerSize != DEFAULT_HDR_LAYER_SIZE;
++    }
++
++    void setDolbyVisionActive(boolean active) {
++        if (mDolbyVisionActive == active) return;
++        mDolbyVisionActive = active;
++        Mode mode = recalculateMode(mHdrBrightnessData, mHdrBoostOverride);
++        if (mMode != mode) {
++            mMode = mode;
++            mTransitionRate = CUSTOM_ANIMATION_RATE_NOT_SET;
++            mClamperChangeListener.onChanged();
++        }
++    }
++
++    private float desiredHdrRatio() {
++        // PQ/HLG headroom belongs to SF. Only mapped DV lacks an HDR ratio.
++        return !isHdrLayerPresent() && mDolbyVisionActive && mHdrBrightnessData != null
++                ? mHdrBrightnessData.highestHdrSdrRatio : mMaxDesiredHdrRatio;
++    }
++
+     private void scheduleMaxBrightnessUpdate(float desiredMaxBrightness, HdrBrightnessData data) {
+         if (mMaxBrightness == desiredMaxBrightness) {
+             mPendingMaxBrightness = mMaxBrightness;
+@@ -332,8 +370,9 @@
+         if (data == null) {
+             return Mode.NO_HDR;
+         }
+-        // no HDR layer present
+-        if (mHdrLayerSize == DEFAULT_HDR_LAYER_SIZE) {
++        float layerSize = !isHdrLayerPresent() && mDolbyVisionActive
++                ? mDolbyVisionLayerSize : mHdrLayerSize;
++        if (layerSize == DEFAULT_HDR_LAYER_SIZE) {
+             return Mode.NO_HDR;
+         }
+         // low power mode and not allowed in low power mode
+@@ -341,7 +380,7 @@
+             return Mode.NO_HDR;
+         }
+         // HDR layer < minHdr % for Nbm
+-        if (mHdrLayerSize < mScreenSize * data.minimumHdrPercentOfScreenForNbm) {
++        if (layerSize < mScreenSize * data.minimumHdrPercentOfScreenForNbm) {
+             return Mode.NO_HDR;
+         }
+         // HDR brightness boost disabled from settings
+@@ -357,7 +396,7 @@
+             return Mode.OVERRIDE_HDR;
+         }
+         // HDR layer < minHdr % for Hbm, and HDR layer >= that minHdr % for Nbm
+-        if (mHdrLayerSize < mScreenSize * data.minimumHdrPercentOfScreenForHbm) {
++        if (layerSize < mScreenSize * data.minimumHdrPercentOfScreenForHbm) {
+             return Mode.NBM_HDR;
+         }
+         // HDR layer > that minHdr % for Hbm
+@@ -397,15 +436,20 @@
+     }
+ 
+     // Called in DisplayControllerHandler
+-    private void onHdrInfoChanged(float hdrLayerSize, float maxDesiredHdrSdrRatio) {
+-        mHdrLayerSize = hdrLayerSize;
++    private void onHdrInfoChanged(boolean hdrPresent, float area, int flags, float ratio) {
++        boolean wasPlaying = isDolbyVisionLayerPresent();
++        float oldRatio = desiredHdrRatio();
++        mHdrLayerSize = hdrPresent ? area : DEFAULT_HDR_LAYER_SIZE;
++        mDolbyVisionLayerSize = (flags & FLAG_DOLBY_VISION) != 0
++                ? area : DEFAULT_HDR_LAYER_SIZE;
++        mMaxDesiredHdrRatio = hdrPresent ? Math.max(ratio, DEFAULT_MAX_HDR_SDR_RATIO)
++                : DEFAULT_MAX_HDR_SDR_RATIO;
+         Mode newMode = recalculateMode(mHdrBrightnessData, mHdrBoostOverride);
+-        // mode changed, or mode was HDR  and maxDesiredHdrRatio changed
+-        boolean needToNotifyChange = mMode != newMode
+-                || (isNbmOrHbmHdr()
+-                && !BrightnessSynchronizer.floatEquals(mMaxDesiredHdrRatio, maxDesiredHdrSdrRatio));
++        // Playback edges must reach DPC even while waiting for the HAL confirmation.
++        boolean needToNotifyChange = wasPlaying != isDolbyVisionLayerPresent()
++                || mMode != newMode || (isNbmOrHbmHdr()
++                && !BrightnessSynchronizer.floatEquals(oldRatio, desiredHdrRatio()));
+         mMode = newMode;
+-        mMaxDesiredHdrRatio = maxDesiredHdrSdrRatio;
+         if (needToNotifyChange) {
+             mTransitionRate = CUSTOM_ANIMATION_RATE_NOT_SET;
+             mClamperChangeListener.onChanged();
+@@ -430,6 +474,8 @@
+             mInjector.unregisterHdrListener(mHdrListener, mRegisteredDisplayToken);
+             mRegisteredDisplayToken = null;
+             mHdrLayerSize = DEFAULT_HDR_LAYER_SIZE;
++            mDolbyVisionLayerSize = DEFAULT_HDR_LAYER_SIZE;
++            mDolbyVisionActive = false;
+         }
+     }
+ 
+diff --git a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+--- a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
++++ b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+@@ -590,6 +590,13 @@ public class DisplayModeDirector {
+         }
+     }
+ 
++    /**
++     * Delegates requestMaxRefreshRate call to SystemRequestObserver
++     */
++    public void requestMaxRefreshRate(IBinder token, int displayId, float maxRefreshRate) {
++        mSystemRequestObserver.requestMaxRefreshRate(token, displayId, maxRefreshRate);
++    }
++
+     /**
+      * Called when the user switches.
+      */
+@@ -1613,6 +1620,16 @@ public class DisplayModeDirector {
+                         info.layoutLimitedRefreshRate.max);
+                 frameRateVote = Vote.forRenderFrameRates(info.layoutLimitedRefreshRate.min,
+                         info.layoutLimitedRefreshRate.max);
++            } else if (info != null) {
++                // The panel's default profile limits physical modes, not app frame rates.
++                synchronized (mLock) {
++                    DisplayDeviceConfig config = mDisplayDeviceConfigByDisplay.get(displayId);
++                    RefreshRateRange range = config == null ? null
++                            : config.getRefreshRange(DisplayDeviceConfig.DEFAULT_ID);
++                    if (range != null) {
++                        refreshRateVote = Vote.forPhysicalRefreshRates(range.min, range.max);
++                    }
++                }
+             }
+             mVotesStorage.updateVote(
+                     displayId, Vote.PRIORITY_LAYOUT_LIMITED_REFRESH_RATE, refreshRateVote);
+diff --git a/services/core/java/com/android/server/display/mode/SystemRequestObserver.java b/services/core/java/com/android/server/display/mode/SystemRequestObserver.java
+--- a/services/core/java/com/android/server/display/mode/SystemRequestObserver.java
++++ b/services/core/java/com/android/server/display/mode/SystemRequestObserver.java
+@@ -56,6 +56,8 @@ class SystemRequestObserver {
+     private final Object mLock = new Object();
+     @GuardedBy("mLock")
+     private final Map<IBinder, SparseArray<List<Integer>>> mDisplaysRestrictions = new HashMap<>();
++    @GuardedBy("mLock")
++    private final Map<IBinder, SparseArray<Float>> mDisplaysMaxRefreshRates = new HashMap<>();
+ 
+     SystemRequestObserver(VotesStorage storage) {
+         mVotesStorage = storage;
+@@ -69,6 +71,14 @@ class SystemRequestObserver {
+         }
+     }
+ 
++    void requestMaxRefreshRate(IBinder token, int displayId, float maxRefreshRate) {
++        if (maxRefreshRate == 0) {
++            removeMaxRefreshRateVote(token, displayId);
++        } else {
++            addMaxRefreshRateVote(token, displayId, maxRefreshRate);
++        }
++    }
++
+     private void addSystemRequestedVote(IBinder token, int displayId, @NonNull int[] modeIds) {
+         try {
+             boolean needLinkToDeath = false;
+@@ -77,9 +87,9 @@ class SystemRequestObserver {
+                 modeIdsList.add(mode);
+             }
+             synchronized (mLock) {
++                needLinkToDeath = !isTokenTrackedLocked(token);
+                 SparseArray<List<Integer>> modesByDisplay = mDisplaysRestrictions.get(token);
+                 if (modesByDisplay == null) {
+-                    needLinkToDeath = true;
+                     modesByDisplay = new SparseArray<>();
+                     mDisplaysRestrictions.put(token, modesByDisplay);
+                 }
+@@ -103,7 +113,51 @@ class SystemRequestObserver {
+             SparseArray<List<Integer>> modesByDisplay = mDisplaysRestrictions.get(token);
+             if (modesByDisplay != null && modesByDisplay.size() > 0) {
+                 modesByDisplay.remove(displayId);
+-                needToUnlink = modesByDisplay.size() == 0;
++                needToUnlink = !isTokenTrackedLocked(token);
++                updateStorageLocked(displayId);
++            }
++        }
++        if (needToUnlink) {
++            try {
++                Slog.d(TAG, "binder unlinking to death: " + token);
++                token.unlinkToDeath(mDeathRecipient, 0);
++            } catch (NoSuchElementException e) {
++                Slog.d(TAG, "unlinking to death failed: " + token, e);
++            }
++        }
++    }
++
++    private void addMaxRefreshRateVote(IBinder token, int displayId, float maxRefreshRate) {
++        try {
++            boolean needLinkToDeath = false;
++            synchronized (mLock) {
++                needLinkToDeath = !isTokenTrackedLocked(token);
++                SparseArray<Float> ratesByDisplay = mDisplaysMaxRefreshRates.get(token);
++                if (ratesByDisplay == null) {
++                    ratesByDisplay = new SparseArray<>();
++                    mDisplaysMaxRefreshRates.put(token, ratesByDisplay);
++                }
++
++                ratesByDisplay.put(displayId, maxRefreshRate);
++                updateStorageLocked(displayId);
++            }
++            if (needLinkToDeath) {
++                Slog.d(TAG, "binder linking to death: " + token);
++                token.linkToDeath(mDeathRecipient, 0);
++            }
++        } catch (RemoteException re) {
++            Slog.d(TAG, "linking to death failed: " + token, re);
++            removeSystemRequestedVotes(token);
++        }
++    }
++
++    private void removeMaxRefreshRateVote(IBinder token, int displayId) {
++        boolean needToUnlink = false;
++        synchronized (mLock) {
++            SparseArray<Float> ratesByDisplay = mDisplaysMaxRefreshRates.get(token);
++            if (ratesByDisplay != null && ratesByDisplay.size() > 0) {
++                ratesByDisplay.remove(displayId);
++                needToUnlink = !isTokenTrackedLocked(token);
+                 updateStorageLocked(displayId);
+             }
+         }
+@@ -125,9 +179,23 @@ class SystemRequestObserver {
+                     updateStorageLocked(removed.keyAt(i));
+                 }
+             }
++            SparseArray<Float> removedRates = mDisplaysMaxRefreshRates.remove(token);
++            if (removedRates != null) {
++                for (int i = 0; i < removedRates.size(); i++) {
++                    updateStorageLocked(removedRates.keyAt(i));
++                }
++            }
+         }
+     }
+ 
++    @GuardedBy("mLock")
++    private boolean isTokenTrackedLocked(IBinder token) {
++        SparseArray<List<Integer>> modesByDisplay = mDisplaysRestrictions.get(token);
++        SparseArray<Float> ratesByDisplay = mDisplaysMaxRefreshRates.get(token);
++        return (modesByDisplay != null && modesByDisplay.size() > 0)
++                || (ratesByDisplay != null && ratesByDisplay.size() > 0);
++    }
++
+     @GuardedBy("mLock")
+     private void updateStorageLocked(int displayId) {
+         List<Integer> modeIds = new ArrayList<>();
+@@ -145,7 +213,21 @@ class SystemRequestObserver {
+             }
+         });
+ 
++        float maxRefreshRate = Float.POSITIVE_INFINITY;
++        for (SparseArray<Float> ratesByDisplay : mDisplaysMaxRefreshRates.values()) {
++            maxRefreshRate = Math.min(maxRefreshRate,
++                    ratesByDisplay.get(displayId, Float.POSITIVE_INFINITY));
++        }
++
++        List<Vote> votes = new ArrayList<>();
++        if (modesFound[0]) {
++            votes.add(Vote.forSupportedModes(modeIds));
++        }
++        if (maxRefreshRate != Float.POSITIVE_INFINITY) {
++            votes.add(Vote.forPhysicalRefreshRates(0f, maxRefreshRate));
++            votes.add(Vote.forRenderFrameRates(0f, maxRefreshRate));
++        }
+         mVotesStorage.updateVote(displayId, Vote.PRIORITY_SYSTEM_REQUESTED_MODES,
+-                modesFound[0] ? Vote.forSupportedModes(modeIds) : null);
++                Vote.forVotes(votes));
+     }
+ }
+diff --git a/services/core/java/com/android/server/power/DevicePowerManagerInternal.java b/services/core/java/com/android/server/power/DevicePowerManagerInternal.java
+new file mode 100644
+--- /dev/null
++++ b/services/core/java/com/android/server/power/DevicePowerManagerInternal.java
+@@ -0,0 +1,21 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.power;
++
++/** Optional device power events, internal to system_server. Not a Power HAL replacement. */
++public abstract class DevicePowerManagerInternal {
++    /** Callbacks run under the power lock: implementations must only enqueue, never perform IPC. */
++    public interface Listener {
++        void onStateChanged(boolean interactive, boolean launchBoostDisabled);
++        void onLaunch(boolean enabled);
++        void onFling(int displayId, int durationMs);
++    }
++
++    /** Seeds current policy before returning, without replaying an earlier launch or fling. */
++    public abstract void setListener(Listener listener);
++
++    /** Called only by the resolved gesture source, not generic INTERACTION producers. */
++    public abstract void onFling(int displayId, int durationMs);
++}
+diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
+--- a/services/core/java/com/android/server/power/PowerManagerService.java
++++ b/services/core/java/com/android/server/power/PowerManagerService.java
+@@ -1437,11 +1437,36 @@
+         publishBinderService(Context.POWER_SERVICE, mBinderService, /* allowIsolated= */ false,
+                 DUMP_FLAG_PRIORITY_CRITICAL);
+         publishLocalService(PowerManagerInternal.class, mLocalService);
++        publishLocalService(DevicePowerManagerInternal.class, getDevicePowerServiceInstance());
+ 
+         Watchdog.getInstance().addMonitor(this);
+         Watchdog.getInstance().addThread(mHandler);
+     }
+ 
++    @VisibleForTesting
++    DevicePowerManagerInternal getDevicePowerServiceInstance() {
++        return new DevicePowerManagerInternal() {
++            @Override
++            public void setListener(Listener listener) {
++                synchronized (mLock) {
++                    mDevicePowerListener = listener;
++                    notifyDevicePowerStateLocked();
++                }
++            }
++
++            @Override
++            public void onFling(int displayId, int durationMs) {
++                synchronized (mLock) {
++                    notifyDevicePowerStateLocked();
++                    if (mDevicePowerListener != null && mHalInteractiveModeEnabled
++                            && !isDeviceLaunchBoostDisabled()) {
++                        mDevicePowerListener.onFling(displayId, durationMs);
++                    }
++                }
++            }
++        };
++    }
++
+     @Override
+     public void onBootPhase(int phase) {
+         if (phase == PHASE_SYSTEM_SERVICES_READY) {
+@@ -4510,6 +4535,7 @@
+                 Slog.d(TAG, "Setting HAL interactive mode to " + enable);
+             }
+             mHalInteractiveModeEnabled = enable;
++            notifyDevicePowerStateLocked();
+             Trace.traceBegin(Trace.TRACE_TAG_POWER, "setHalInteractive(" + enable + ")");
+             try {
+                 mNativeWrapper.nativeSetPowerMode(Mode.INTERACTIVE, enable);
+@@ -5159,12 +5185,37 @@
+     }
+ 
+     private boolean setPowerModeInternal(int mode, boolean enabled) {
+-        // Maybe filter the event.
+-        if (mode == Mode.LAUNCH && enabled && mBatterySaverStateMachine != null
+-                && mBatterySaverStateMachine.getBatterySaverController().isLaunchBoostDisabled()) {
+-            return false;
++        synchronized (mLock) {
++            // Keep the accepted lifecycle in the same order as the original HAL calls.
++            if (mode == Mode.LAUNCH && enabled && isDeviceLaunchBoostDisabled()) {
++                notifyDevicePowerStateLocked();
++                return false;
++            }
++            final boolean result = mNativeWrapper.nativeSetPowerMode(mode, enabled);
++            if (mode == Mode.LAUNCH || mode == Mode.LOW_POWER) {
++                notifyDevicePowerStateLocked();
++                if (mode == Mode.LAUNCH && mDevicePowerListener != null) {
++                    mDevicePowerListener.onLaunch(enabled);
++                }
++            }
++            return result;
++        }
++    }
++
++    @GuardedBy("mLock")
++    private DevicePowerManagerInternal.Listener mDevicePowerListener;
++
++    private boolean isDeviceLaunchBoostDisabled() {
++        return mBatterySaverStateMachine != null
++                && mBatterySaverStateMachine.getBatterySaverController().isLaunchBoostDisabled();
++    }
++
++    @GuardedBy("mLock")
++    private void notifyDevicePowerStateLocked() {
++        if (mDevicePowerListener != null) {
++            mDevicePowerListener.onStateChanged(mHalInteractiveModeEnabled,
++                    isDeviceLaunchBoostDisabled());
+         }
+-        return mNativeWrapper.nativeSetPowerMode(mode, enabled);
+     }
+ 
+     @VisibleForTesting
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -495,6 +495,9 @@
+     UriPermissionOwner uriPermissions; // current special URI access perms.
+     WindowProcessController app;      // if non-null, hosting application
+     private State mState;    // current state we are in
++    // Identity announced to resumed-activity listeners, retained until its matching exit.
++    int mResumedActivityPid;
++    int mResumedActivityUid;
+     private Bundle mIcicle;         // last saved activity state
+     private HandoffActivityData mHandoffActivityData; // last saved handoff activity data
+     private boolean mHandoffEnabled; // If Handoff is enabled for this activity.
+@@ -4086,6 +4089,7 @@
+     }
+ 
+     void detachFromProcess() {
++        mAtmService.notifyResumedActivityChanged(this, false);
+         if (app != null) {
+             app.removeActivity(this, false /* keepAssociation */);
+         }
+@@ -5751,6 +5755,9 @@
+ 
+         final State prevState = mState;
+         mState = state;
++        if ((prevState == RESUMED) != (state == RESUMED)) {
++            mAtmService.notifyResumedActivityChanged(this, state == RESUMED);
++        }
+ 
+         final TaskFragment taskFragment = getTaskFragment();
+         if (taskFragment != null) {
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java b/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerInternal.java
+@@ -132,6 +132,12 @@
+         default void onKeyguardGoingAway() {}
+     }
+ 
++    /** Callbacks run under the WM lock and must only enqueue; never perform vendor IPC here. */
++    public interface ResumedActivityListener {
++        void onResumedActivityChanged(ComponentName component, int pid, int uid, int activityId,
++                boolean resumed);
++    }
++
+     public interface HandoffEnablementListener {
+         default void onHandoffEnabledChanged(int taskId, boolean isEnabled) {}
+     }
+@@ -308,6 +314,11 @@
+      */
+     public abstract void unregisterScreenObserver(ScreenObserver observer);
+ 
++    /** Registers and seeds every currently resumed activity atomically with lifecycle changes. */
++    public abstract void registerResumedActivityListener(ResumedActivityListener listener);
++
++    public abstract void unregisterResumedActivityListener(ResumedActivityListener listener);
++
+     /**
+      * Returns is the caller has the same uid as the Recents component
+      */
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+--- a/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+@@ -693,6 +693,12 @@
+      */
+     float mMinPercentageMultiWindowSupportWidth;
+ 
++    @GuardedBy("mGlobalLock")
++    private final List<ActivityTaskManagerInternal.ResumedActivityListener>
++            mResumedActivityListeners = new ArrayList<>();
++
++    PentasSessionBinder mPentasSessions;
++
+     final List<ActivityTaskManagerInternal.ScreenObserver> mScreenObservers =
+             Collections.synchronizedList(new ArrayList<>());
+ 
+@@ -915,9 +921,14 @@
+             mGrammaticalManagerInternal = LocalServices.getService(
+                     GrammaticalInflectionManagerInternal.class);
+             mPackageUpdateManager.onSystemReady();
++            mPentasSessions = new PentasSessionBinder(this);
+         }
+     }
+ 
++    void updatePentasSession() {
++        if (mPentasSessions != null) mPentasSessions.scheduleUpdate();
++    }
++
+     public void onInitPowerManagement() {
+         synchronized (mGlobalLock) {
+             mTaskSupervisor.initPowerManagement();
+@@ -3590,6 +3601,7 @@
+                         keyguardShowing, aodShowing);
+             });
+             maybeHideLockedProfileActivityLocked();
++            updatePentasSession();
+         } finally {
+             Trace.traceEnd(TRACE_TAG_WINDOW_MANAGER);
+         }
+@@ -6910,6 +6922,37 @@
+         }
+     }
+ 
++    @GuardedBy("mGlobalLock")
++    void notifyResumedActivityChanged(ActivityRecord activity, boolean resumed) {
++        if (resumed && !captureResumedActivityIdentity(activity)) return;
++        for (int i = 0; i < mResumedActivityListeners.size(); i++) {
++            notifyResumedActivityChanged(mResumedActivityListeners.get(i), activity, resumed);
++        }
++        if (!resumed) {
++            activity.mResumedActivityPid = 0;
++            activity.mResumedActivityUid = 0;
++        }
++    }
++
++    private boolean captureResumedActivityIdentity(ActivityRecord activity) {
++        if (activity.app == null) return false;
++        final int pid = activity.app.getPid();
++        if (pid <= 0) return false;
++        if (activity.mResumedActivityPid <= 0) {
++            activity.mResumedActivityPid = pid;
++            activity.mResumedActivityUid = activity.getUid();
++        }
++        return true;
++    }
++
++    private void notifyResumedActivityChanged(
++            ActivityTaskManagerInternal.ResumedActivityListener listener, ActivityRecord activity,
++            boolean resumed) {
++        if (activity.mResumedActivityPid <= 0) return;
++        listener.onResumedActivityChanged(activity.mActivityComponent, activity.mResumedActivityPid,
++                activity.mResumedActivityUid, System.identityHashCode(activity), resumed);
++    }
++
+     final class LocalService extends ActivityTaskManagerInternal {
+ 
+         @Override
+@@ -7207,6 +7250,27 @@
+         }
+ 
+         @Override
++        public void registerResumedActivityListener(ResumedActivityListener listener) {
++            synchronized (mGlobalLock) {
++                if (mResumedActivityListeners.contains(listener)) return;
++                mResumedActivityListeners.add(listener);
++                mRootWindowContainer.forAllActivities(activity -> {
++                    if (activity.isState(ActivityRecord.State.RESUMED)
++                            && captureResumedActivityIdentity(activity)) {
++                        notifyResumedActivityChanged(listener, activity, true);
++                    }
++                });
++            }
++        }
++
++        @Override
++        public void unregisterResumedActivityListener(ResumedActivityListener listener) {
++            synchronized (mGlobalLock) {
++                mResumedActivityListeners.remove(listener);
++            }
++        }
++
++        @Override
+         public boolean isCallerRecents(int callingUid) {
+             return ActivityTaskManagerService.this.isCallerRecents(callingUid);
+         }
+@@ -8207,7 +8271,9 @@
+         public boolean switchUser(int userId, UserState userState) {
+             synchronized (mGlobalLock) {
+                 mRecentTasks.invalidateIsHomeRecents();
+-                return mRootWindowContainer.switchUser(userId, userState);
++                final boolean homeInFront = mRootWindowContainer.switchUser(userId, userState);
++                updatePentasSession();
++                return homeInFront;
+             }
+         }
+ 
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -1897,6 +1897,7 @@
+             task.removeActivities(reason, false /* excludingTaskOverlay */);
+             cleanUpRemovedTask(task, killProcess, removeFromRecents);
+             mService.getLockTaskController().clearLockedTask(task);
++            mService.updatePentasSession();
+             mService.getTaskChangeNotificationController().notifyTaskStackChanged();
+             if (task.isPersistable) {
+                 mService.notifyTaskPersisterLocked(null, true);
+diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
+--- a/services/core/java/com/android/server/wm/DisplayContent.java
++++ b/services/core/java/com/android/server/wm/DisplayContent.java
+@@ -4560,6 +4560,7 @@
+             if (newTask != null) newTask.onAppFocusChanged(true);
+         }
+ 
++        if (isDefaultDisplay) mAtmService.updatePentasSession();
+         getInputMonitor().setFocusedAppLw(newFocus);
+         return true;
+     }
+@@ -7154,6 +7155,7 @@
+ 
+     void setIsSleeping(boolean asleep) {
+         mSleeping = asleep;
++        if (isDefaultDisplay) mAtmService.updatePentasSession();
+     }
+ 
+     /**
+diff --git a/services/core/java/com/android/server/wm/DisplayPolicy.java b/services/core/java/com/android/server/wm/DisplayPolicy.java
+--- a/services/core/java/com/android/server/wm/DisplayPolicy.java
++++ b/services/core/java/com/android/server/wm/DisplayPolicy.java
+@@ -163,6 +163,7 @@
+ import com.android.internal.view.AppearanceRegion;
+ import com.android.internal.widget.PointerLocationView;
+ import com.android.server.LocalServices;
++import com.android.server.power.DevicePowerManagerInternal;
+ import com.android.server.UiModeManagerInternal;
+ import com.android.server.UiThread;
+ import com.android.server.notification.NotificationManagerInternal;
+@@ -524,6 +525,11 @@
+                 @Override
+                 public void onSwipeFromBottom() {
+                     synchronized (mLock) {
++                        final PentasSessionBinder pentas =
++                                mDisplayContent.mAtmService.mPentasSessions;
++                        if (pentas != null && pentas.isGestureLocked(mDisplayContent)) {
++                            return;
++                        }
+                         requestTransientBars(mBottomGestureHost,
+                                 getControllableInsets(mBottomGestureHost).bottom > 0);
+                     }
+@@ -570,6 +576,11 @@
+                         mService.mPowerManagerInternal.setPowerBoost(
+                                 Boost.INTERACTION, duration);
+                     }
++                    final DevicePowerManagerInternal devicePower =
++                            LocalServices.getService(DevicePowerManagerInternal.class);
++                    if (devicePower != null) {
++                        devicePower.onFling(mDisplayContent.getDisplayId(), duration);
++                    }
+                 }
+ 
+                 @Override
+diff --git a/services/core/java/com/android/server/wm/PentasSessionBinder.java b/services/core/java/com/android/server/wm/PentasSessionBinder.java
+new file mode 100644
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/PentasSessionBinder.java
+@@ -0,0 +1,255 @@
++/*
++ * Copyright (C) 2026 PenguinOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.server.wm;
++
++import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
++
++import android.content.ComponentName;
++import android.content.ContentResolver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.ServiceConnection;
++import android.content.pm.ApplicationInfo;
++import android.content.pm.PackageManager;
++import android.content.pm.ResolveInfo;
++import android.database.ContentObserver;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.IBinder;
++import android.os.Process;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.util.ArraySet;
++import android.util.Slog;
++
++import com.android.internal.os.BackgroundThread;
++
++import java.util.Set;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/** The default display owns one game session. All binding and settings I/O runs off the WM lock. */
++final class PentasSessionBinder {
++    private static final String TAG = "PentasSessionBinder";
++    private static final ComponentName SESSION_SERVICE = new ComponentName(
++            "org.yasvara.pentas", "org.yasvara.pentas.session.SessionService");
++    private static final int BIND_FLAGS = Context.BIND_AUTO_CREATE
++            | Context.BIND_FOREGROUND_SERVICE | Context.BIND_IMPORTANT;
++    private static final String GAME_LIST = "gamespace_game_list";
++    private static final String DENIED_LIST = "gamespace_denied_list";
++    private static final String AUTO_DETECT = "gamespace_auto_game_detect";
++    private static final String GESTURE_LOCK = "ax_gaming_gesture_lock";
++    private static final Pattern GAME_ENTRY = Pattern.compile("([a-zA-Z0-9_.]+)=[0-9]+");
++
++    private final ActivityTaskManagerService mAtm;
++    private final Context mContext;
++    private final Handler mHandler = BackgroundThread.getHandler();
++    private final Runnable mUpdate = () -> update(true);
++    private final Set<String> mGames = new ArraySet<>();
++    private final Set<String> mDenied = new ArraySet<>();
++    private int mSettingsUser = UserHandle.USER_NULL;
++    private boolean mAutoDetect;
++    private long mSessionId;
++    private Connection mConnection;
++    private volatile Connection mGestureOwner;
++
++    PentasSessionBinder(ActivityTaskManagerService atm) {
++        mAtm = atm;
++        mContext = atm.mContext;
++        mHandler.post(this::observe);
++    }
++
++    private void observe() {
++        final ContentResolver resolver = mContext.getContentResolver();
++        final ContentObserver observer = new ContentObserver(mHandler) {
++            @Override
++            public void onChange(boolean selfChange) {
++                mSettingsUser = UserHandle.USER_NULL;
++                scheduleUpdate();
++            }
++        };
++        for (String key : new String[] {GAME_LIST, DENIED_LIST, AUTO_DETECT}) {
++            resolver.registerContentObserver(Settings.System.getUriFor(key), false, observer,
++                    UserHandle.USER_ALL);
++        }
++        resolver.registerContentObserver(Settings.Secure.getUriFor(GESTURE_LOCK), false,
++                new ContentObserver(mHandler) {
++                    @Override
++                    public void onChange(boolean selfChange) {
++                        updateGestureLock();
++                    }
++                }, UserHandle.USER_ALL);
++        scheduleUpdate();
++    }
++
++    private void updateGestureLock() {
++        final Connection c = mConnection;
++        mGestureOwner = c != null && c.mConnected && Settings.Secure.getIntForUser(
++                mContext.getContentResolver(), GESTURE_LOCK, 0, c.mUserId) == 1 ? c : null;
++    }
++
++    // Called under the WM lock. Never block a floating app, the lockscreen or another user.
++    boolean isGestureLocked(DisplayContent dc) {
++        final Connection owner = mGestureOwner;
++        final ActivityRecord top = dc.mFocusedApp;
++        return owner != null && dc.isDefaultDisplay && top != null && !top.finishing
++                && top.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
++                && mAtm.mRootWindowContainer.mCurrentUser == owner.mUserId
++                && top.mUserId == owner.mUserId && owner.mPackageName.equals(top.packageName)
++                && !dc.isSleeping() && !dc.isKeyguardLockedOrAodShowing();
++    }
++
++    void scheduleUpdate() {
++        if (!mHandler.hasCallbacks(mUpdate)) mHandler.post(mUpdate);
++    }
++
++    private void loadGames(int userId) {
++        final ContentResolver resolver = mContext.getContentResolver();
++        final String games = Settings.System.getStringForUser(resolver, GAME_LIST, userId);
++        final String denied = Settings.System.getStringForUser(resolver, DENIED_LIST, userId);
++        mGames.clear();
++        mDenied.clear();
++        if (games != null) {
++            for (String entry : games.split(";")) {
++                final Matcher match = GAME_ENTRY.matcher(entry);
++                if (match.matches()) mGames.add(match.group(1));
++            }
++        }
++        if (denied != null) {
++            for (String pkg : denied.split(";")) mDenied.add(pkg.trim());
++        }
++        mAutoDetect = Settings.System.getIntForUser(resolver, AUTO_DETECT, 1, userId) != 0;
++        mSettingsUser = userId;
++    }
++
++    @SuppressWarnings("deprecation")
++    private void update(boolean rebindOnDeath) {
++        final int userId;
++        final String pkg;
++        final boolean detected;
++        synchronized (mAtm.mGlobalLock) {
++            final RootWindowContainer root = mAtm.mRootWindowContainer;
++            userId = root.mCurrentUser;
++            final DisplayContent dc = root.getDefaultDisplay();
++            ActivityRecord top = dc == null || dc.isSleeping() || dc.isKeyguardLockedOrAodShowing()
++                    ? null : dc.mFocusedApp;
++            if (top != null && top.getWindowConfiguration().tasksAreFloating()
++                    && !top.inPinnedWindowingMode()) {
++                // A focused Moment or freeform window can cover a still-visible game.
++                top = dc.getActivity(r -> !r.finishing && r.isVisibleRequested()
++                        && r.getWindowingMode() == WINDOWING_MODE_FULLSCREEN);
++            }
++            if (top != null && !top.finishing && top.mUserId == userId) {
++                pkg = top.packageName;
++                final ApplicationInfo info = top.info.applicationInfo;
++                detected = info.category == ApplicationInfo.CATEGORY_GAME
++                        || (info.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
++            } else {
++                pkg = null;
++                detected = false;
++            }
++        }
++
++        if (mSettingsUser != userId) loadGames(userId);
++        final boolean game = pkg != null && !SESSION_SERVICE.getPackageName().equals(pkg)
++                && (mGames.contains(pkg) || (mAutoDetect && detected && !mDenied.contains(pkg)));
++        final Connection previous = mConnection;
++        if (game && previous != null && previous.mUserId == userId
++                && previous.mPackageName.equals(pkg)) return;
++
++        // Pentas expects the next game to bind before the previous one is released.
++        mConnection = game ? bind(pkg, userId, rebindOnDeath) : null;
++        unbind(previous);
++    }
++
++    private Connection bind(String pkg, int userId, boolean rebindOnDeath) {
++        // Intent.FilterComparison ignores extras. A fresh URI also distinguishes A -> B -> A.
++        final Intent intent = new Intent().setComponent(SESSION_SERVICE)
++                .setData(new Uri.Builder().scheme("pentas").authority("session").appendPath(pkg)
++                        .appendQueryParameter("mode", "1")
++                        .appendQueryParameter("session", Long.toString(++mSessionId)).build());
++        final Connection connection = new Connection(pkg, userId, rebindOnDeath);
++        try {
++            final ResolveInfo target = mContext.getPackageManager().resolveServiceAsUser(
++                    intent, PackageManager.MATCH_SYSTEM_ONLY, userId);
++            if (target == null || target.serviceInfo == null
++                    || UserHandle.getAppId(target.serviceInfo.applicationInfo.uid)
++                            != Process.SYSTEM_UID) {
++                return null;
++            }
++            if (mContext.bindServiceAsUser(intent, connection, BIND_FLAGS, mHandler,
++                    UserHandle.of(userId))) {
++                return connection;
++            }
++        } catch (RuntimeException e) {
++            Slog.w(TAG, "Failed to bind a session for " + pkg, e);
++        }
++        unbind(connection);
++        return null;
++    }
++
++    private void unbind(Connection connection) {
++        if (connection == null) return;
++        if (mGestureOwner == connection) mGestureOwner = null;
++        try {
++            mContext.unbindService(connection);
++        } catch (IllegalArgumentException e) {
++            Slog.w(TAG, "Session was not registered for " + connection.mPackageName, e);
++        }
++    }
++
++    private final class Connection implements ServiceConnection {
++        final String mPackageName;
++        final int mUserId;
++        final boolean mRebindOnDeath;
++        boolean mConnected;
++
++        Connection(String packageName, int userId, boolean rebindOnDeath) {
++            mPackageName = packageName;
++            mUserId = userId;
++            mRebindOnDeath = rebindOnDeath;
++        }
++
++        @Override
++        public void onServiceConnected(ComponentName name, IBinder service) {
++            if (mConnection != this) return;
++            mConnected = true;
++            updateGestureLock();
++        }
++
++        @Override
++        public void onServiceDisconnected(ComponentName name) {
++            if (mConnection != this) return;
++            mConnected = false;
++            mGestureOwner = null;
++        }
++
++        @Override
++        public void onNullBinding(ComponentName name) {
++            if (mConnection != this) return;
++            mConnection = null;
++            unbind(this);
++        }
++
++        @Override
++        public void onBindingDied(ComponentName name) {
++            if (mConnection != this) return;
++            mConnection = null;
++            unbind(this);
++            if (mRebindOnDeath) update(false);
++        }
++    }
++}
+diff --git a/services/proguard.flags b/services/proguard.flags
+--- a/services/proguard.flags
++++ b/services/proguard.flags
+@@ -8,12 +8,32 @@
+ # optimization. This enables inlining of trivial getter/setter methods.
+ -allowaccessmodification
+ 
++# Optional display policy implementations live in system-server JARs.
++-keep interface com.android.server.display.AmbientLightPolicy { *; }
++-keep class com.android.server.display.AmbientLightPolicy$** { *; }
++-keep interface com.android.server.display.DeviceBrightnessPolicy { *; }
++-keep class com.android.server.display.DeviceBrightnessPolicy$** { *; }
++-keep interface com.android.server.display.DeviceBrightnessRampPolicy { *; }
++-keep interface com.android.server.display.BrightnessCurvePolicy { *; }
++-keep class com.android.server.display.BrightnessCurvePolicy$** { *; }
++
+ # Process entrypoint
+ -keep class com.android.server.SystemServer {
+   public static void main(java.lang.String[]);
+ }
+ 
+ # APIs referenced by dependent JAR files and modules
++# Optional device power client is loaded from a separate system-server JAR.
++-keep class com.android.server.power.DevicePowerManagerInternal { *; }
++-keep interface com.android.server.power.DevicePowerManagerInternal$Listener { *; }
++
++# Activity lifecycle APIs used by the MTK scheduling service.
++-keep interface com.android.server.wm.ActivityTaskManagerInternal$ResumedActivityListener { *; }
++-keepclassmembers class com.android.server.wm.ActivityTaskManagerInternal {
++    public void registerResumedActivityListener(com.android.server.wm.ActivityTaskManagerInternal$ResumedActivityListener);
++    public void unregisterResumedActivityListener(com.android.server.wm.ActivityTaskManagerInternal$ResumedActivityListener);
++}
++
+ # TODO(b/300514883): Pull @SystemApi keep rules from system-api.pro.
+ # TODO(b/373579455): Evaluate if <init> needs to be kept.
+ -keep interface android.annotation.SystemApi {
