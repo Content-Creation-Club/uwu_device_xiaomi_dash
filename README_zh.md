@@ -1,11 +1,9 @@
-Xiaomi dash 的设备树
+uwuAOSP Xiaomi dash 设备树
 =============================================
 
 [EN](README.md) | 简体中文
 
-Redmi Turbo 5 Max 是一款~~拿上一代MTK旗舰芯片阉割后的~~MTK正代满血高性能旗舰。具体配置请看下文。
-
-因为没有Poco，只能做国行版本。目前只适配了 LineageOS 24.0。
+Redmi Turbo 5 Max 是一款~~拿上一代MTK旗舰芯片阉割后的~~MTK正代满血高性能旗舰。
 
 ## 功能
 
@@ -18,18 +16,18 @@ Redmi Turbo 5 Max 是一款~~拿上一代MTK旗舰芯片阉割后的~~MTK正代�
 - [x] USB OTG
 - [x] 背部双环灯带
 - [x] 指纹
-- [x] 自动亮度
+- [x] [自动亮度](https://github.com/Content-Creation-Club/dual-ambient-light) & [亮度记忆](https://github.com/Content-Creation-Club/brightness-memory)
 - [x] Dolby Atmos
 - [x] Dolby Vision
-- [x] 澎湃应用调度
+- [x] [澎湃应用调度](https://github.com/Content-Creation-Club/thermal-profiles)
 - [x] 息屏显示
 - [x] SELinux 强制模式
-- [x] 充电
+- [x] [充电](https://github.com/Content-Creation-Club/charging)
   - 快速充电
   - 反向充电
   - 限制充电
-  - 旁路充电（以说明为准）
-- [x] 休眠与唤醒
+  - 智能充电
+- [x] [休眠与唤醒](https://github.com/Content-Creation-Club/wake-gestures)
   - 抬起唤醒 / 放下休眠
   - 双击唤醒
   - 屏幕注意力
@@ -55,14 +53,13 @@ ROM      | 256/512 GB / 1 TB UFS 4.1 ~~还在观望的小伙伴们你们好啊�
 生物识别  | 屏下超声波指纹
 连接功能    | Wi-Fi 7, ~~开倒车的~~Bluetooth 5.4, NFC, 红外遥控~~帮大忙了~~, ~~等级森严的~~USB 2.0
 
-## Credits
+## 参考与致谢
 
-- [AOSPA](https://github.com/AOSPA)
-- [PixelOS](https://github.com/PixelOS-AOSP)
-- [WeiguangTWK](https://github.com/WeiguangTWK) 的 LineageOS 伪装补丁
-- 来自 [xiaomi-dash](https://github.com/xiaomi-dash) 的部分参考
-- 我的钱包
-- 以及所有热心机友与开发者
+- [PenguinOS](https://github.com/Project-PenguinOS) 的屏幕刷新率
+- [PenguinOS-Vanilla](https://github.com/PenguinOS-Vanilla) 的 [Pentas](https://github.com/PenguinOS-Vanilla/android_packages_apps_Pentas)
+- [Ghosuto](https://github.com/Ghosuto) 的 [hardware_dolby](https://github.com/Ghosuto/hardware_dolby) / LunarisDolby
+- [LineageOS](https://github.com/LineageOS)
+- [xiaomi-dash](https://github.com/xiaomi-dash) & [oss-dash](https://github.com/oss-dash) 的一些参考
 
 ## 开源协议 (License)
 
