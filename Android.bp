@@ -4,3 +4,16 @@
 soong_namespace {
     imports: ["hardware/xiaomi/dash"],
 }
+
+// Device Health Services competes with the device's adaptive brightness policy.
+prebuilt_etc {
+    name: "disable-turbo-preload.xml",
+    src: "configs/disable-turbo-preload.xml",
+    sub_dir: "sysconfig",
+    product_specific: true,
+    overrides: [
+        "TurboPrebuilt",
+        "TurboAdapter",
+        "TurboAdapter_NoBatt",
+    ],
+}
