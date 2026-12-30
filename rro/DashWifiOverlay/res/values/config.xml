@@ -4,6 +4,13 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
+    <!-- Restore the stock product overlay's legacy SSID decoding in every locale. -->
+    <string-array name="config_wifiCharsetsForSsidTranslation" translatable="false">
+        <item>all,GBK</item>
+    </string-array>
+
+    <bool name="config_wifiEnableApfOnNonPrimarySta">true</bool>
+
     <!-- Keep an explicit single-band choice when both bands become available. -->
     <bool name="config_wifiSoftapUpgradeTetheredTo2g5gBridgedIfBandsAreSubset">false</bool>
 
