@@ -22,7 +22,7 @@ The Redmi Turbo 5 Max is a ~~performance flagship powered by a nerfed previous-g
 - [x] [App scheduling from HyperOS](https://github.com/Content-Creation-Club/thermal-profiles)
 - [x] Always-on display
 - [x] SELinux enforcing
-- [x] [Charging](https://github.com/Content-Creation-Club/charging)
+- [x] [Charging](https://github.com/Content-Creation-Club/micharge)
   - Fast charging
   - Reverse charging
   - Smart charging

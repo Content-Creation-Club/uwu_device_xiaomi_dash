@@ -22,7 +22,7 @@ Redmi Turbo 5 Max 是一款~~拿上一代MTK旗舰芯片阉割后的~~MTK正代�
 - [x] [澎湃应用调度](https://github.com/Content-Creation-Club/thermal-profiles)
 - [x] 息屏显示
 - [x] SELinux 强制模式
-- [x] [充电](https://github.com/Content-Creation-Club/charging)
+- [x] [充电](https://github.com/Content-Creation-Club/micharge)
   - 快速充电
   - 反向充电
   - 限制充电
