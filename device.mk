@@ -21,13 +21,11 @@ PRODUCT_PACKAGES += wake-gestures
 PRODUCT_PACKAGES += \
     dash-fast-charge \
     dash-health
-DEVICE_PACKAGE_OVERLAYS += $(DEVICE_PATH)/health/overlay
+DEVICE_PACKAGE_OVERLAYS += $(HARDWARE_PATH)/charging/framework/overlay
 
 # LiveDisplay applies Night Light requests through the Xiaomi HAL.
-PRODUCT_PACKAGES += \
-    dash-livedisplay \
-    dash-eyecare \
-    DashEyeCareOverlay
+$(call soong_config_set,dash,night_light,livedisplay)
+PRODUCT_PACKAGES += dash-livedisplay
 
 # Keep the device service classpath in dexpreopt order.
 PRODUCT_SYSTEM_SERVER_JARS_EXTRA += \
@@ -43,5 +41,4 @@ PRODUCT_PACKAGES += \
     DashFrameworkResOverlay \
     DashSettingsOverlay \
     DashSystemUIOverlay \
-    DashTelephonyOverlay \
     DashWifiOverlay
