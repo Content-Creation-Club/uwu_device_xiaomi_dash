@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2027 YorokobiMaster
+     SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- RROs replace the entire string. Keep SystemUIGXOverlay_GMS defaults alongside DashLED. -->
+    <string name="config_defaultListenerAccessPackages" translatable="false">com.android.launcher3:com.google.android.setupwizard:com.google.android.as:com.google.android.projection.gearhead:me.sandai.dashled</string>
+</resources>
