@@ -6,7 +6,5 @@ service dash-health /system_ext/bin/hw/dash-health
     user system
     group system
 
-# The stock MiCharge service grants this access only after boot completes.
 on post-fs-data
-    chown system system /sys/class/power_supply/battery/smart_chg
-    chmod 0660 /sys/class/power_supply/battery/smart_chg
+    chown system system /sys/class/power_supply/battery/charge_control_end_threshold
